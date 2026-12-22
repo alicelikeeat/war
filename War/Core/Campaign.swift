@@ -14,11 +14,11 @@ public enum CityTerrain: Int, Codable, CaseIterable {
         var s = MapStyle()
         s.size = size
         switch self {
-        case .riverDelta: s.river = 5.0; s.fords = 4; s.rocks = 6; s.oreMul = 1.1
+        case .riverDelta: s.river = 4.6; s.fords = 4; s.rocks = 6; s.oreMul = 1.1
         case .desertBasin: s.river = 0; s.rocks = 10; s.oreMul = 1.3
-        case .canyon: s.river = 3.0; s.fords = 2; s.rocks = 26
+        case .canyon: s.river = 0; s.rocks = 22; s.oreMul = 1.1
         case .lakeland: s.river = 0; s.lakes = 5; s.rocks = 8
-        case .coastal: s.river = 3.2; s.fords = 3; s.coast = true; s.rocks = 10
+        case .coastal: s.river = 0; s.coast = true; s.rocks = 10
         case .highland: s.river = 2.6; s.fords = 3; s.rocks = 20; s.oreMul = 0.9
         }
         return s
