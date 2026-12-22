@@ -111,6 +111,12 @@ struct WorldMapView: View {
                         center = WPoint(a.cities[a.countries[s.player].capital].pos.x, WorldAtlas.heightKm / 2)
                     }
                 }
+                // 转屏后没缩放过就重新摆镜头：竖屏对准首都，横屏放回整块大陆中间
+                .onChange(of: geo.size.height > geo.size.width) { _, nowPortrait in
+                    guard zoom == 1 else { return }
+                    center = nowPortrait ? WPoint(a.cities[a.countries[s.player].capital].pos.x, WorldAtlas.heightKm / 2)
+                                         : WPoint(WorldAtlas.widthKm / 2, WorldAtlas.heightKm / 2)
+                }
                 .onChange(of: s.owner) { _, _ in WorldMapView.renderAsync(a, s) { mapImage = $0 } }
                 .onChange(of: s.seed) { _, _ in mapImage = nil; WorldMapView.renderAsync(a, s) { mapImage = $0 } }
             } else {
