@@ -63,6 +63,7 @@ public final class AIController {
     private var lastThreat: Vec2? = nil
     private var threatSeenAt = -100.0
     private var searchIndex = 0
+    private var safe = true
     private var attackStartedAt = 0.0
 
     public init(playerId: Int, profile: AIProfile, seed: UInt64) {
@@ -125,11 +126,15 @@ public final class AIController {
             }
         }
         // 2. 选下一座建筑；钱不够时按纪律性决定要不要先攒钱
+        // 兵力不够守家时不攒钱、不攀科技，先出兵
+        let armyValue = w.units.reduce(0.0) { $0 + (($1.owner == playerId && $1.alive && $1.isCombat) ? Double($1.value) : 0) }
+        let minDefense = min(4500, 800 + 20 * w.time)
+        safe = armyValue >= max(minDefense, enemyArmySeen * 0.9)
         var reserve = 0.0
         if p.buildJob == nil && w.time >= busyUntil, let next = nextBuilding(w) {
             let cost = Double(GameData.building(p.faction, next).cost)
             if p.money >= cost { w.queueBuilding(playerId, next) }
-            else if lastThreat == nil || w.time - threatSeenAt > 20, rng.chance(profile.econDiscipline) { reserve = cost }
+            else if safe && (lastThreat == nil || w.time - threatSeenAt > 20), rng.chance(profile.econDiscipline) { reserve = cost }
         }
         // 3. 生产单位
         if rng.chance(profile.skipProduction) { return }
@@ -155,6 +160,7 @@ public final class AIController {
         if n(.refinery) < 2 && profile.maxRefineries >= 2 { return want(.refinery) }
         let threatened = enemyArmySeen > 800 || w.time > 300
         if n(.turret) < min(1, profile.maxTurrets) && threatened { return want(.turret) }
+        if !safe && p.money < 2500 { return n(.turret) < profile.maxTurrets && threatened ? want(.turret) : nil }
         if n(.radar) == 0 { return want(.radar) }
         if n(.tech) == 0 { return want(.tech) }
         if n(.turret) < profile.maxTurrets && threatened { return want(.turret) }
@@ -251,7 +257,7 @@ public final class AIController {
         let harvTarget = min(refs * profile.harvestersPerRefinery, 9)
         if w.has(playerId, .factory) && harvesters + queuedHarv < harvTarget {
             if p.money >= 1000 { w.queueUnit(playerId, GameData.unit(f, .harvester)) }
-            else if rng.chance(profile.econDiscipline) && (lastThreat == nil || w.time - threatSeenAt > 20) { reserve = max(reserve, 1000) }
+            else if safe && rng.chance(profile.econDiscipline) && (lastThreat == nil || w.time - threatSeenAt > 20) { reserve = max(reserve, 1000) }
         }
         guard doDefense || doOffense || doEconomy else { return }
         for k in [BuildingKind.barracks, .factory] {
