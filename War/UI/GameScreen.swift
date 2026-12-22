@@ -58,7 +58,7 @@ private struct LandscapeHUD: View {
                 TopRightButtons(session: session)
                 BuildDock(session: session, vertical: true)
             }
-            .frame(width: 128)
+            .frame(width: 138)
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
     }

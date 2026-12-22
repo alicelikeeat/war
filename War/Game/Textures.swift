@@ -1,5 +1,6 @@
 import SpriteKit
 import UIKit
+import CoreImage
 
 /// 用代码画的贴图：开局生成一次，之后所有同类精灵共用一张，SpriteKit 会合批绘制。
 final class TextureBank {
@@ -212,7 +213,7 @@ final class TextureBank {
             for y in 0..<m.height {
                 for x in 0..<m.width {
                     let t = m.terrain[m.idx(x, y)]
-                    let n = CGFloat(rng.range(-0.04, 0.04))
+                    let n = CGFloat(rng.range(-0.015, 0.015)) + CGFloat(sin(Double(x) * 0.35) * cos(Double(y) * 0.27)) * 0.03
                     let col: UIColor
                     switch t {
                     case .sand: col = UIColor(red: 0.64 + n, green: 0.52 + n, blue: 0.35 + n, alpha: 1)
@@ -234,7 +235,13 @@ final class TextureBank {
                 }
             }
         }
-        let t = SKTexture(image: img)
+        // 整张图轻微模糊一次，去掉一格一格的方块感（只在开局做一次）
+        var final = img
+        if let ci = CIImage(image: img) {
+            let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: ci.clampedToExtent(), kCIInputRadiusKey: 2.2])
+            if let out = f?.outputImage?.cropped(to: ci.extent), let cg = CIContext().createCGImage(out, from: ci.extent) { final = UIImage(cgImage: cg) }
+        }
+        let t = SKTexture(image: final)
         t.filteringMode = .linear
         return t
     }

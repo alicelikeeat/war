@@ -25,7 +25,11 @@ public final class Match {
         if pid == humanId {
             autopilot = level
             world.player(pid).autopilot = level
-            if level == .off { autopilotController = nil; return }
+            if level == .off {
+                autopilotController = nil
+                for u in world.units where u.owner == pid { u.speedCap = .infinity; u.groupLand = false }
+                return
+            }
             if autopilotController == nil { autopilotController = AIController(playerId: pid, profile: .best, seed: world.setup.seed ^ 0x51) }
             world.player(pid).readsDecoys = level == .full || level == .defense
             autopilotController?.configure(for: level)

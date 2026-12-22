@@ -50,7 +50,7 @@ jobs:
       - name: Screenshots
         run: |
           mkdir -p shots
-          xcrun simctl launch "$UDID" com.alicelikeeat.war; sleep 12
+          xcrun simctl launch "$UDID" com.alicelikeeat.war; sleep 25
           xcrun simctl io "$UDID" screenshot shots/1-menu-portrait.png
           xcrun simctl terminate "$UDID" com.alicelikeeat.war
           xcrun simctl launch "$UDID" com.alicelikeeat.war -autostart; sleep 50

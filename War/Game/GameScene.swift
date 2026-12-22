@@ -64,7 +64,7 @@ final class GameScene: SKScene {
         fog.size = terrain.size
         fog.zPosition = 50
         worldNode.addChild(fog)
-        fogBuffer = Array(repeating: 0, count: m.width * m.height * 4)
+        fogBuffer = Array(repeating: 0, count: m.width * m.height * 16)
         ghost.zPosition = 60; ghost.alpha = 0.6; ghost.isHidden = true
         worldNode.addChild(ghost)
         boxNode.strokeColor = UIColor(white: 1, alpha: 0.9); boxNode.fillColor = UIColor(white: 1, alpha: 0.08); boxNode.lineWidth = 1.5
@@ -218,23 +218,27 @@ final class GameScene: SKScene {
         let vis = w.player(session.me).visibility
         let W = m.width, H = m.height
         let reveal = w.time < w.player(session.me).revealUntil
-        for y in 0..<H {
-            let row = (H - 1 - y) * W
-            for x in 0..<W {
-                let v = vis[y * W + x]
-                let a: UInt8 = reveal ? 0 : (v == 2 ? 0 : (v == 1 ? 120 : 235))
-                let o = (row + x) * 4
-                fogBuffer[o] = 4; fogBuffer[o + 1] = 6; fogBuffer[o + 2] = 12; fogBuffer[o + 3] = a
-            }
+        // 2 倍分辨率，每个点取周围格子的平均，边缘是柔和的渐变而不是方块
+        func a(_ x: Int, _ y: Int) -> Int {
+            let cx = min(max(x, 0), W - 1), cy = min(max(y, 0), H - 1)
+            let v = vis[cy * W + cx]
+            return reveal ? 0 : (v == 2 ? 0 : (v == 1 ? 120 : 235))
         }
-        // 预乘 alpha
-        for i in stride(from: 0, to: fogBuffer.count, by: 4) {
-            let a = Int(fogBuffer[i + 3])
-            fogBuffer[i] = UInt8(Int(fogBuffer[i]) * a / 255); fogBuffer[i + 1] = UInt8(Int(fogBuffer[i + 1]) * a / 255); fogBuffer[i + 2] = UInt8(Int(fogBuffer[i + 2]) * a / 255)
+        let W2 = W * 2, H2 = H * 2
+        for y2 in 0..<H2 {
+            let row = (H2 - 1 - y2) * W2
+            let y = y2 / 2, dy = y2 % 2 == 0 ? -1 : 1
+            for x2 in 0..<W2 {
+                let x = x2 / 2, dx = x2 % 2 == 0 ? -1 : 1
+                let v = (a(x, y) * 2 + a(x + dx, y) + a(x, y + dy) + a(x + dx, y + dy) * 0) / 4
+                let o = (row + x2) * 4
+                // 预乘 alpha
+                fogBuffer[o] = UInt8(4 * v / 255); fogBuffer[o + 1] = UInt8(6 * v / 255); fogBuffer[o + 2] = UInt8(12 * v / 255); fogBuffer[o + 3] = UInt8(v)
+            }
         }
         let cfData = Data(fogBuffer) as CFData
         guard let provider = CGDataProvider(data: cfData),
-              let img = CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W * 4, space: CGColorSpaceCreateDeviceRGB(),
+              let img = CGImage(width: W2, height: H2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W2 * 4, space: CGColorSpaceCreateDeviceRGB(),
                                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { return }
         let t = SKTexture(cgImage: img)

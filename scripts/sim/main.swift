@@ -66,6 +66,7 @@ for v in (ProcessInfo.processInfo.environment["AI_VARIANT"] ?? "").split(separat
     case "noextra": AIProfile.best.extraProducers = false
     case "attack3500": AIProfile.best.attackValue = 3500
     case "attack6000": AIProfile.best.attackValue = 6000
+    case "tidewater": AIProfile.best.amphibShortcut = true
     default: break
     }
     print("== 试验参数 \(v)")

@@ -16,7 +16,8 @@ struct BuildDock: View {
                     let label = [L("建筑", "Build"), L("步兵", "Infantry"), L("载具", "Vehicles")][i]
                     Text(label)
                         .font(.system(size: 11, weight: tab == i ? .bold : .medium))
-                        .padding(.horizontal, 7).padding(.vertical, 4)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                        .padding(.horizontal, 6).padding(.vertical, 4)
                         .background {
                             if tab == i { Capsule().fill(f.uiColor.opacity(0.4)).matchedGeometryEffect(id: "tab", in: ns) }
                         }
