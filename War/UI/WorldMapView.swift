@@ -272,7 +272,10 @@ private struct MapCanvas: View {
                     let t = Text(L(co.zh, co.en)).font(.system(size: 14, weight: .heavy, design: .rounded)).foregroundStyle(.white)
                     var q = sp(WPoint(cx, cy))
                     let cap = sp(atlas.cities[co.capital].pos)
-                    if hypot(cap.x - q.x, cap.y - q.y) < 30 { q.y = cap.y + 26 }
+                    if abs(cap.x - q.x) < 90 && abs(cap.y - q.y) < 34 { q.y = cap.y + 30 }
+                    // 贴边的国名往里挪，不被屏幕切掉
+                    let half = CGFloat(L(co.zh, co.en).count) * (L10n.isZh ? 7.5 : 4.2) + 8
+                    q.x = min(max(q.x, half), size.width - half)
                     var shadow = ctx
                     shadow.opacity = 0.55
                     shadow.draw(Text(L(co.zh, co.en)).font(.system(size: 14, weight: .heavy, design: .rounded)).foregroundStyle(.black), at: CGPoint(x: q.x + 1, y: q.y + 1.5))
