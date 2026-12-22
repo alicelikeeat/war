@@ -9,16 +9,16 @@ struct ResourceCapsule: View {
         let low = h.powerDrain > h.powerSupply
         HStack(spacing: 10) {
             HStack(spacing: 4) {
-                Image(systemName: "diamond.fill").foregroundStyle(Color(red: 1, green: 0.83, blue: 0.42))
+                Image("icon-ore").resizable().frame(width: 18, height: 18)
                 Text("\(h.money)").font(.system(.subheadline, design: .rounded).weight(.bold).monospacedDigit())
                     .contentTransition(.numericText())
             }
             HStack(spacing: 4) {
-                Image(systemName: "bolt.fill").foregroundStyle(low ? .orange : .green)
+                Image("icon-power").resizable().frame(width: 17, height: 17).colorMultiply(low ? .orange : .white)
                 PowerBar(supply: h.powerSupply, drain: h.powerDrain).frame(width: 54, height: 8)
             }
             HStack(spacing: 3) {
-                Image(systemName: "person.2.fill").font(.caption2)
+                Image("icon-pop").resizable().frame(width: 16, height: 16)
                 Text("\(h.pop)/\(GameData.unitCap)").font(.caption.monospacedDigit())
             }
             .foregroundStyle(h.pop >= GameData.unitCap ? Color.orange : Color.secondary)
@@ -64,6 +64,9 @@ struct CommanderPanel: View {
                     .frame(width: 42, height: 42)
                     .drawnGlass(Circle(), tint: f.uiColor)
                     .clipShape(Circle())
+                f.emblem.resizable().frame(width: 18, height: 18)
+                    .shadow(color: .black.opacity(0.5), radius: 1.5)
+                    .offset(x: 19, y: 19)
                 if !h.commanderAlive {
                     Text("\(h.respawnIn)").font(.caption.weight(.bold)).padding(4).background(Circle().fill(.black.opacity(0.7)))
                 }

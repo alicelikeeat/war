@@ -132,6 +132,10 @@ private struct TitleBlock: View {
                 .foregroundStyle(LinearGradient(colors: [Color(red: 1, green: 0.88, blue: 0.55), .white], startPoint: .leading, endPoint: .trailing))
             Text(L("银雨之后第七年 · 晨环带直播中", "Year 7 after the Silver Rain · Live from the Dawn Ring"))
                 .font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(Faction.allCases, id: \.self) { f in f.emblem.resizable().frame(width: 22, height: 22) }
+            }
+            .padding(.top, 2)
         }
     }
 }
@@ -159,8 +163,13 @@ private struct FactionCard: View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 16, style: .continuous).fill(faction.uiColor.opacity(0.28))
+                faction.pattern.opacity(0.22)
                 CommanderFace(faction: faction, letterSize: 44)
                     .frame(height: 86)
+                faction.emblem.resizable().frame(width: 30, height: 30)
+                    .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(6)
             }
             .frame(height: 86)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

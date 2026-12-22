@@ -441,7 +441,10 @@ private struct CityCard: View {
                 Spacer()
                 Button(action: onClose) { Image(systemName: "xmark").font(.subheadline.weight(.bold)).frame(width: 30, height: 30) }
             }
-            Text(L(co.zh, co.en) + " · " + co.faction.name).font(.subheadline).foregroundStyle(WorldMapView.countryColors[o % WorldMapView.countryColors.count])
+            HStack(spacing: 6) {
+                co.faction.emblem.resizable().frame(width: 20, height: 20)
+                Text(L(co.zh, co.en) + " · " + co.faction.name).font(.subheadline).foregroundStyle(WorldMapView.countryColors[o % WorldMapView.countryColors.count])
+            }
             HStack(spacing: 14) {
                 Label(L(c.terrain.zh, c.terrain.en), systemImage: c.terrain.symbol)
                 Label(L("\(c.population) 万人", "\(c.population)0k"), systemImage: "person.2.fill")

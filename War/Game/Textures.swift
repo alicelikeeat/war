@@ -41,7 +41,7 @@ final class TextureBank {
 
     /// 开局把这局用到的阵营图集提前载进显存，避免第一次出兵卡一下
     func preload(_ factions: [Faction], done: @escaping () -> Void) {
-        let list = Array(Set(factions)).map { atlas($0).0 } + [miscAtlas]
+        let list = Array(Set(factions)).map { atlas($0).0 } + [miscAtlas, fxAtlas, propAtlas]
         SKTextureAtlas.preloadTextureAtlases(list, withCompletionHandler: done)
     }
 
@@ -83,6 +83,40 @@ final class TextureBank {
 
     static func buildingName(_ k: BuildingKind) -> String {
         ["hq", "power", "refinery", "barracks", "factory", "turret", "radar", "tech"][k.rawValue]
+    }
+
+    // MARK: 代码生成的素材（scripts/art/procgen.py 和 render.py 的 props）
+
+    static let factionKey = ["bastion", "tide", "echo", "canopy", "neon"]
+    private lazy var fxAtlas = SKTextureAtlas(named: "FX")
+    private lazy var propAtlas = SKTextureAtlas(named: "Props")
+    lazy var boomFrames: [SKTexture] = (0..<8).map { fxAtlas.textureNamed("boom\($0)") }
+    lazy var scorch: SKTexture = fxAtlas.textureNamed("scorch")
+    lazy var smoke: SKTexture = fxAtlas.textureNamed("smoke")
+    lazy var shock: SKTexture = fxAtlas.textureNamed("shock")
+    lazy var spark: SKTexture = fxAtlas.textureNamed("spark")
+    private lazy var projectiles: [SKTexture] = TextureBank.factionKey.map { fxAtlas.textureNamed("proj-\($0)") }
+    func projectile(_ f: Faction) -> SKTexture { projectiles[f.rawValue] }
+    private lazy var props: [SKTexture] = (0..<8).map { propAtlas.textureNamed("prop\($0)") }
+    func prop(_ i: Int) -> SKTexture { props[((i % 8) + 8) % 8] }
+
+    /// 建造栏用的小图：直接取 3D 渲染的精灵（建筑整张，单位取朝向左下的那一帧）
+    private static var iconCache: [String: UIImage] = [:]
+    func buildingIcon(_ d: BuildingDef) -> UIImage? {
+        let key = "b\(d.faction.rawValue)-\(d.kind.rawValue)"
+        if let c = TextureBank.iconCache[key] { return c }
+        guard let t = buildingSprite(d) else { return nil }
+        let img = UIImage(cgImage: t.cgImage(), scale: 3, orientation: .up)
+        TextureBank.iconCache[key] = img
+        return img
+    }
+    func unitIcon(_ d: UnitDef) -> UIImage? {
+        let key = "u\(d.faction.rawValue)-\(d.role.rawValue)"
+        if let c = TextureBank.iconCache[key] { return c }
+        guard let f = unitFrames(d), f.count == TextureBank.spriteDirs else { return nil }
+        let img = UIImage(cgImage: f[TextureBank.frameIndex(-Double.pi * 0.75)].cgImage(), scale: 3, orientation: .up)
+        TextureBank.iconCache[key] = img
+        return img
     }
 
     func oreSprite(_ i: Int) -> SKTexture? {
@@ -242,21 +276,10 @@ final class TextureBank {
             c.addPath(UIBezierPath(roundedRect: inset.insetBy(dx: 3, dy: 3), cornerRadius: 6).cgPath); c.fillPath()
             c.setStrokeColor(teamC.cgColor); c.setLineWidth(2)
             c.addPath(path); c.strokePath()
-            let symbol: String
-            switch d.kind {
-            case .hq: symbol = "building.columns.fill"
-            case .power: symbol = "bolt.fill"
-            case .refinery: symbol = "diamond.fill"
-            case .barracks: symbol = "person.3.fill"
-            case .factory: symbol = "gearshape.2.fill"
-            case .turret: symbol = d.faction == .neon ? "light.beacon.max.fill" : "scope"
-            case .radar: symbol = "dot.radiowaves.left.and.right"
-            case .tech: symbol = "atom"
-            }
-            let cfg = UIImage.SymbolConfiguration(pointSize: side * 0.38, weight: .bold)
-            if let img = UIImage(systemName: symbol, withConfiguration: cfg)?.withTintColor(UIColor.white.withAlphaComponent(0.92), renderingMode: .alwaysOriginal) {
+            if let img = UIImage(named: "emblem-" + TextureBank.factionKey[d.faction.rawValue]) {
+                let e = side * 0.6
                 UIGraphicsPushContext(c)
-                img.draw(at: CGPoint(x: rect.midX - img.size.width / 2, y: rect.midY - img.size.height / 2))
+                img.draw(in: CGRect(x: rect.midX - e / 2, y: rect.midY - e / 2, width: e, height: e))
                 UIGraphicsPopContext()
             }
         }

@@ -45,6 +45,9 @@ extension Faction {
     var motto: String { L(mottoZh, mottoEn) }
     var trait: String { L(traitZh, traitEn) }
     var uiColor: Color { Color(red: color.0, green: color.1, blue: color.2) }
+    /// 代码生成的阵营徽记和纹样（scripts/art/procgen.py）
+    var emblem: Image { Image("emblem-\(self)") }
+    var pattern: Image { Image("pattern-\(self)").resizable(resizingMode: .tile) }
 }
 
 extension Difficulty { var name: String { L(zh, en) } }

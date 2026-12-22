@@ -44,7 +44,7 @@ struct BuildDock: View {
         if tab == 0 {
             ForEach(h.buildOptions) { o in
                 let active = h.buildKind == o.kind
-                DockItem(title: o.name, cost: o.cost, icon: icon(for: o.kind), enabled: o.enabled && (h.buildKind == nil || active),
+                DockItem(title: o.name, cost: o.cost, icon: icon(for: o.kind), image: DockArt.bank.buildingIcon(GameData.building(f, o.kind)), faction: f, enabled: o.enabled && (h.buildKind == nil || active),
                          progress: active ? h.buildProgress : 0, ready: active && h.buildReady, badge: 0, vertical: vertical,
                          color: session.config.myFaction.uiColor, affordable: h.money >= o.cost || active)
                     .onTapGesture { session.tapBuild(o.kind) }
@@ -53,7 +53,7 @@ struct BuildDock: View {
         } else {
             let opts = tab == 1 ? h.infantryOptions : h.vehicleOptions
             ForEach(opts) { o in
-                DockItem(title: o.name, cost: o.cost, icon: icon(for: o.role), enabled: o.enabled, progress: o.progress, ready: false, badge: o.queued,
+                DockItem(title: o.name, cost: o.cost, icon: icon(for: o.role), image: DockArt.unitIcon(o.defId), faction: f, enabled: o.enabled, progress: o.progress, ready: false, badge: o.queued,
                          vertical: vertical, color: session.config.myFaction.uiColor, affordable: h.money >= o.cost)
                     .onTapGesture { session.tapUnit(o.defId) }
                     .onLongPressGesture(minimumDuration: 0.45) { session.cancelUnit(o.defId) }
@@ -92,10 +92,21 @@ struct BuildDock: View {
     }
 }
 
+/// 建造栏图标：直接用 3D 渲染的建筑和单位精灵
+enum DockArt {
+    static let bank = TextureBank()
+    static func unitIcon(_ defId: Int) -> UIImage? {
+        guard let d = GameData.units.first(where: { $0.id == defId }) else { return nil }
+        return bank.unitIcon(d)
+    }
+}
+
 private struct DockItem: View {
     let title: String
     let cost: Int
     let icon: String
+    let image: UIImage?
+    let faction: Faction
     let enabled: Bool
     let progress: Double
     let ready: Bool
@@ -107,6 +118,7 @@ private struct DockItem: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(enabled ? 0.12 : 0.04))
+            faction.pattern.opacity(0.1).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             // 进度：从下往上升起的光
             GeometryReader { g in
                 VStack { Spacer(minLength: 0)
@@ -116,8 +128,13 @@ private struct DockItem: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
-                HStack {
-                    Image(systemName: icon).font(.system(size: 14, weight: .bold))
+                HStack(alignment: .top) {
+                    if let img = image {
+                        Image(uiImage: img).resizable().scaledToFit().frame(height: vertical ? 22 : 26)
+                            .shadow(color: .black.opacity(0.35), radius: 1.5, y: 1)
+                    } else {
+                        Image(systemName: icon).font(.system(size: 14, weight: .bold))
+                    }
                     Spacer(minLength: 0)
                     if badge > 0 { Text("\(badge)").font(.system(size: 10, weight: .heavy)).padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(color)) }
                 }

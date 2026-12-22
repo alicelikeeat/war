@@ -47,6 +47,7 @@ final class GameScene: SKScene {
     private func buildStatic() {
         worldNode.removeAllChildren()
         unitNodes.removeAll(); buildingNodes.removeAll(); effects.removeAll(); effectPool.removeAll()
+        scorches.removeAll(); scorchAge.removeAll(); scorchNext = 0
         let w = session.world
         worldID = ObjectIdentifier(w)
         let m = w.map
@@ -116,6 +117,7 @@ final class GameScene: SKScene {
                 n.zPosition = 0
                 worldNode.addChild(n)
                 terrainChunks[key] = (n, x1 - x0, y1 - y0)
+                addProps(to: n, m, x0, y0, x1, y1)
                 var ores: [(SKSpriteNode, Int, Int)] = []
                 for y in y0..<y1 { for x in x0..<x1 where m.oreMax[m.idx(x, y)] > 0 {
                     let o: SKSpriteNode
@@ -137,6 +139,38 @@ final class GameScene: SKScene {
             }
         }
         if built > 0 { updateOre() }
+    }
+
+    /// 地面点缀（岩石、灌木、残骸……）：按格子坐标哈希摆放，同一块地每次重画都一样。
+    /// 挂在地形块上，块释放时一起走，不额外占节点。
+    private func addProps(to n: SKSpriteNode, _ m: GameMap, _ x0: Int, _ y0: Int, _ x1: Int, _ y1: Int) {
+        guard quality != .saver else { return }
+        let sandKinds = [2, 3, 7, 7, 2, 4, 5, 0, 1, 6]
+        let rockKinds = [0, 1, 0, 1, 6, 5]
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                let i = m.idx(x, y)
+                guard m.oreMax[i] == 0 else { continue }
+                var h = UInt64(bitPattern: Int64(x)) &* 0x9E3779B97F4A7C15 ^ UInt64(bitPattern: Int64(y)) &* 0xC2B2AE3D27D4EB4F ^ m.seed
+                h ^= h >> 29; h = h &* 0xBF58476D1CE4E5B9; h ^= h >> 32
+                let r = Int(h % 1000)
+                let kind: Int
+                switch m.terrain[i] {
+                case .sand: guard r < 20 else { continue }; kind = sandKinds[Int((h >> 12) % UInt64(sandKinds.count))]
+                case .rock: guard r < 70 else { continue }; kind = rockKinds[Int((h >> 12) % UInt64(rockKinds.count))]
+                default: continue
+                }
+                let t = bank.prop(kind)
+                let p = SKSpriteNode(texture: t)
+                let sc = 0.8 + CGFloat((h >> 20) % 40) / 100
+                p.size = CGSize(width: t.size().width * sc, height: t.size().height * sc)
+                p.xScale = (h >> 27) & 1 == 0 ? 1 : -1
+                let jx = CGFloat((h >> 33) % 50) / 100 - 0.25, jy = CGFloat((h >> 40) % 50) / 100 - 0.25
+                p.position = CGPoint(x: (CGFloat(x - x0) + 0.5 + jx) * cs, y: (CGFloat(y - y0) + 0.5 + jy) * cs)
+                p.zPosition = 1
+                n.addChild(p)
+            }
+        }
     }
 
     private func dropChunk(_ key: Int) {
@@ -342,6 +376,7 @@ final class GameScene: SKScene {
         session.pendingEffects.removeAll(keepingCapacity: true)
         let vis = visibleWorldRect.insetBy(dx: -3, dy: -3)
         let me = session.me
+        let rich = quality != .saver
         for e in evs {
             guard effects.count < quality.maxEffects else { break }
             switch e.kind {
@@ -349,29 +384,95 @@ final class GameScene: SKScene {
                 guard vis.contains(CGPoint(x: from.x, y: from.y)) || vis.contains(CGPoint(x: to.x, y: to.y)) else { continue }
                 guard session.world.isVisible(from, to: me) || session.world.isVisible(to, to: me) else { continue }
                 if quality == .saver && role == .infantry && splash == 0 { continue }
+                let a = scenePoint(from), b = scenePoint(to)
                 let n = effectNode()
-                n.configureTracer(from: scenePoint(from), to: scenePoint(to), color: bank.color(faction), texture: bank.pixel)
+                // 阵营弹头：代码画的小图，按飞行方向转
+                let small = role == .infantry || role == .antiArmor || role == .commander
+                n.configureBolt(from: a, to: b, texture: bank.projectile(faction), size: cs * (small ? 0.55 : 0.85))
                 effects.append(n)
+                let flight = n.flightTime
                 if splash > 0 {
                     let x = effectNode()
-                    x.configureBurst(at: scenePoint(to), radius: CGFloat(splash) * cs * 1.4, color: faction == .neon ? UIColor(red: 1, green: 0.5, blue: 0.85, alpha: 1) : UIColor(red: 1, green: 0.75, blue: 0.4, alpha: 1), texture: bank.glow, life: 0.35)
+                    x.configureAnim(at: b, radius: max(cs * 0.7, CGFloat(splash) * cs * 1.2), frames: bank.boomFrames, life: 0.45, delay: flight)
+                    effects.append(x)
+                    if rich { addScorch(at: b, radius: max(cs * 0.6, CGFloat(splash) * cs * 0.9)) }
+                } else if rich && !small {
+                    let x = effectNode()
+                    x.configureBurst(at: b, radius: cs * 0.35, color: .white, texture: bank.spark, life: 0.18, delay: flight)
                     effects.append(x)
                 }
             case let .death(pos, building, size, _):
                 guard vis.contains(CGPoint(x: pos.x, y: pos.y)) else { continue }
+                let p = scenePoint(pos)
+                let r = CGFloat(building ? size * 0.8 : size * 2.2) * cs
                 let n = effectNode()
-                n.configureBurst(at: scenePoint(pos), radius: CGFloat(building ? size * 1.1 : size * 3) * cs, color: UIColor(red: 1, green: 0.6, blue: 0.25, alpha: 1), texture: bank.glow, life: building ? 0.9 : 0.5)
+                n.configureAnim(at: p, radius: r, frames: bank.boomFrames, life: building ? 0.9 : 0.55, delay: 0)
                 effects.append(n)
+                if building {
+                    let w = effectNode()
+                    w.configureRing(at: p, radius: r * 1.6, color: UIColor(white: 1, alpha: 1), texture: bank.shock, life: 0.6)
+                    effects.append(w)
+                    if rich {
+                        for i in 0..<3 where effects.count < quality.maxEffects {
+                            let sm = effectNode()
+                            let off = CGPoint(x: p.x + CGFloat(i - 1) * r * 0.35, y: p.y + CGFloat(i % 2) * r * 0.2)
+                            sm.configurePuff(at: off, radius: r * 0.55, texture: bank.smoke, life: 1.6 + Double(i) * 0.3, delay: 0.2 + Double(i) * 0.12)
+                            effects.append(sm)
+                        }
+                    }
+                }
+                if rich { addScorch(at: p, radius: building ? r * 0.9 : r * 0.6) }
             case let .skill(_, pos, radius, _, ult):
                 let n = effectNode()
-                n.configureRing(at: scenePoint(pos), radius: CGFloat(max(radius, ult ? 8 : 3)) * cs, color: ult ? UIColor(red: 1, green: 0.85, blue: 0.4, alpha: 1) : UIColor(white: 1, alpha: 1), texture: bank.ring, life: ult ? 1.0 : 0.6)
+                n.configureRing(at: scenePoint(pos), radius: CGFloat(max(radius, ult ? 8 : 3)) * cs, color: ult ? UIColor(red: 1, green: 0.85, blue: 0.4, alpha: 1) : UIColor(white: 1, alpha: 1), texture: bank.shock, life: ult ? 1.0 : 0.6)
                 effects.append(n)
+                if ult {
+                    let s = effectNode()
+                    s.configureBurst(at: scenePoint(pos), radius: cs * 2.2, color: UIColor(red: 1, green: 0.9, blue: 0.6, alpha: 1), texture: bank.spark, life: 0.5, delay: 0)
+                    effects.append(s)
+                }
             default: break
             }
         }
     }
 
+    // MARK: 焦痕（地面上慢慢淡掉，数量有上限）
+
+    private var scorches: [SKSpriteNode] = []
+    private var scorchAge: [Double] = []
+    private var scorchNext = 0
+
+    private func addScorch(at p: CGPoint, radius: CGFloat) {
+        let cap = quality == .smooth ? 40 : 20
+        let n: SKSpriteNode
+        if scorches.count < cap {
+            n = SKSpriteNode(texture: bank.scorch)
+            n.zPosition = 2
+            worldNode.addChild(n)
+            scorches.append(n); scorchAge.append(0)
+            scorchNext = scorches.count - 1
+        } else {
+            scorchNext = (scorchNext + 1) % scorches.count
+            n = scorches[scorchNext]
+        }
+        let i = scorches.firstIndex(of: n) ?? scorchNext
+        scorchAge[i] = 0
+        n.position = p
+        n.size = CGSize(width: radius * 2, height: radius * 2 * 0.8)
+        n.zRotation = CGFloat.random(in: 0..<(2 * .pi))
+        n.alpha = 0.85; n.isHidden = false
+    }
+
+    private func tickScorches(_ dt: Double) {
+        for i in scorches.indices where !scorches[i].isHidden {
+            scorchAge[i] += dt
+            let t = scorchAge[i]
+            if t > 9 { scorches[i].isHidden = true } else if t > 5 { scorches[i].alpha = CGFloat(0.85 * (9 - t) / 4) }
+        }
+    }
+
     private func tickEffects(_ dt: Double) {
+        if !scorches.isEmpty { tickScorches(dt) }
         guard !effects.isEmpty else { return }
         var i = 0
         while i < effects.count {
@@ -593,50 +694,95 @@ final class BuildingNode: SKSpriteNode {
 final class EffectNode: SKSpriteNode {
     private var life: Double = 0
     private var age: Double = 0
-    private enum Kind { case tracer, burst, ring }
-    private var kind: Kind = .tracer
+    private var delay: Double = 0
+    private enum Kind { case bolt, burst, ring, anim, puff }
+    private var kind: Kind = .bolt
     private var maxSize: CGFloat = 0
+    private var from = CGPoint.zero, to = CGPoint.zero
+    private var frames: [SKTexture] = []
+    private(set) var flightTime: Double = 0
 
-    func configureTracer(from a: CGPoint, to b: CGPoint, color: UIColor, texture: SKTexture) {
-        kind = .tracer; life = 0.12; age = 0
-        self.texture = texture
-        self.color = color; colorBlendFactor = 1
-        let dx = b.x - a.x, dy = b.y - a.y
-        size = CGSize(width: max(1, hypot(dx, dy)), height: 2)
-        position = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-        zRotation = atan2(dy, dx)
-        zPosition = 30; alpha = 0.95; isHidden = false; blendMode = .add
+    private func start(_ k: Kind, life l: Double, delay d: Double) {
+        kind = k; life = max(0.01, l); age = 0; delay = d
+        isHidden = d > 0
+        colorBlendFactor = 0; color = .white
     }
 
-    func configureBurst(at p: CGPoint, radius: CGFloat, color: UIColor, texture: SKTexture, life l: Double) {
-        kind = .burst; life = l; age = 0
+    /// 阵营弹头从 a 飞到 b
+    func configureBolt(from a: CGPoint, to b: CGPoint, texture: SKTexture, size s: CGFloat) {
+        let dist = hypot(b.x - a.x, b.y - a.y)
+        flightTime = Double(min(0.32, max(0.07, dist / (TextureBank.cell * 22))))
+        start(.bolt, life: flightTime, delay: 0)
+        self.texture = texture
+        from = a; to = b
+        size = CGSize(width: s, height: s)
+        position = a
+        zRotation = atan2(b.y - a.y, b.x - a.x)
+        zPosition = 30; alpha = 1; blendMode = .alpha
+    }
+
+    func configureBurst(at p: CGPoint, radius: CGFloat, color: UIColor, texture: SKTexture, life l: Double, delay d: Double = 0) {
+        start(.burst, life: l, delay: d)
         self.texture = texture; self.color = color; colorBlendFactor = 1
         position = p; zRotation = 0; maxSize = radius * 2
         size = CGSize(width: maxSize * 0.3, height: maxSize * 0.3)
-        zPosition = 31; alpha = 1; isHidden = false; blendMode = .add
+        zPosition = 31; alpha = 1; blendMode = .add
+    }
+
+    /// 逐帧火球（8 帧，代码生成）
+    func configureAnim(at p: CGPoint, radius: CGFloat, frames f: [SKTexture], life l: Double, delay d: Double) {
+        start(.anim, life: l, delay: d)
+        frames = f
+        texture = f.first
+        position = p; zRotation = CGFloat.random(in: 0..<(2 * .pi)); maxSize = radius * 2
+        size = CGSize(width: maxSize, height: maxSize)
+        zPosition = 31; alpha = 1; blendMode = .alpha
+    }
+
+    /// 往上飘的烟
+    func configurePuff(at p: CGPoint, radius: CGFloat, texture: SKTexture, life l: Double, delay d: Double) {
+        start(.puff, life: l, delay: d)
+        self.texture = texture
+        from = p; position = p; maxSize = radius * 2
+        size = CGSize(width: maxSize * 0.5, height: maxSize * 0.5)
+        zRotation = CGFloat.random(in: 0..<(2 * .pi))
+        zPosition = 33; alpha = 0.8; blendMode = .alpha
     }
 
     func configureRing(at p: CGPoint, radius: CGFloat, color: UIColor, texture: SKTexture, life l: Double) {
-        kind = .ring; life = l; age = 0
+        start(.ring, life: l, delay: 0)
         self.texture = texture; self.color = color; colorBlendFactor = 1
         position = p; zRotation = 0; maxSize = radius * 2
         size = CGSize(width: 10, height: 10)
-        zPosition = 32; alpha = 1; isHidden = false; blendMode = .alpha
+        zPosition = 32; alpha = 1; blendMode = .alpha
     }
 
     /// 返回 false 表示寿命到了
     func tick(_ dt: Double) -> Bool {
         age += dt
-        let k = CGFloat(min(1, age / life))
+        if age < delay { return true }
+        if isHidden { isHidden = false }
+        let k = CGFloat(min(1, (age - delay) / life))
         switch kind {
-        case .tracer: alpha = 0.95 * (1 - k)
+        case .bolt:
+            position = CGPoint(x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k)
         case .burst:
             let s = maxSize * (0.3 + 0.7 * k)
             size = CGSize(width: s, height: s); alpha = 1 - k
+        case .anim:
+            let i = min(frames.count - 1, Int(k * CGFloat(frames.count)))
+            if texture !== frames[i] { texture = frames[i] }
+            let s = maxSize * (0.85 + 0.25 * k)
+            size = CGSize(width: s, height: s)
+        case .puff:
+            let s = maxSize * (0.5 + 0.7 * k)
+            size = CGSize(width: s, height: s)
+            position = CGPoint(x: from.x + k * 6, y: from.y + k * maxSize * 0.8)
+            alpha = 0.8 * (1 - k)
         case .ring:
             let s = maxSize * k
             size = CGSize(width: s, height: s); alpha = 1 - k * k
         }
-        return age < life
+        return age < delay + life
     }
 }

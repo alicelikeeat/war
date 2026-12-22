@@ -137,6 +137,74 @@ def mat(name, color, rough=0.55, metal=0.0, emit=0.0, alpha=1.0):
     MATS[key] = m
     return m
 
+TEX = os.path.join(TMP, "tex")   # procgen.py 生成的徽记和纹样
+
+def _img(path):
+    name = os.path.basename(path)
+    if name in bpy.data.images:
+        return bpy.data.images[name]
+    return bpy.data.images.load(path)
+
+def patmat(f, color, rough=0.55, metal=0.0, strength=0.55, scale=0.9):
+    """阵营纹样墙面：底色上叠一层代码生成的无缝纹样（深浅交替），盒式投影。"""
+    key = ("pat", f, color, rough, metal, strength, scale)
+    if key in MATS:
+        return MATS[key]
+    m = bpy.data.materials.new(f + "pat")
+    m.use_nodes = True
+    nt = m.node_tree
+    p = nt.nodes["Principled BSDF"]
+    p.inputs["Roughness"].default_value = rough
+    p.inputs["Metallic"].default_value = metal
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    mp = nt.nodes.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (scale, scale, scale)
+    it = nt.nodes.new("ShaderNodeTexImage"); it.image = _img(os.path.join(TEX, "pattern-%s.png" % f))
+    it.projection = "BOX"; it.projection_blend = 0.25
+    it.image.colorspace_settings.name = "Non-Color"
+    mx = nt.nodes.new("ShaderNodeMix"); mx.data_type = "RGBA"; mx.blend_type = "MIX"
+    c = lin(hexc(color))
+    lum = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+    # 亮色墙压暗一点，暗色墙提亮一点，纹样都看得见
+    alt = tuple(min(1.0, x * 0.72) for x in c) if lum > 0.08 else tuple(min(1.0, x * 1.9 + 0.035) for x in c)
+    mx.inputs[6].default_value = (*c, 1)
+    mx.inputs[7].default_value = (*alt, 1)
+    mul = nt.nodes.new("ShaderNodeMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = strength
+    L = nt.links
+    L.new(tc.outputs["Object"], mp.inputs["Vector"])
+    L.new(mp.outputs["Vector"], it.inputs["Vector"])
+    L.new(it.outputs["Color"], mul.inputs[0])
+    L.new(mul.outputs[0], mx.inputs[0])
+    L.new(mx.outputs[2], p.inputs["Base Color"])
+    MATS[key] = m
+    return m
+
+def emblem_mat(f):
+    key = ("emblem", f)
+    if key in MATS:
+        return MATS[key]
+    m = bpy.data.materials.new(f + "emblem")
+    m.use_nodes = True
+    nt = m.node_tree
+    p = nt.nodes["Principled BSDF"]
+    p.inputs["Roughness"].default_value = 0.45
+    it = nt.nodes.new("ShaderNodeTexImage"); it.image = _img(os.path.join(TEX, "emblem-%s.png" % f))
+    it.interpolation = "Cubic"
+    nt.links.new(it.outputs["Color"], p.inputs["Base Color"])
+    nt.links.new(it.outputs["Color"], p.inputs["Emission Color"])
+    p.inputs["Emission Strength"].default_value = 0.25
+    nt.links.new(it.outputs["Alpha"], p.inputs["Alpha"])
+    MATS[key] = m
+    return m
+
+def roof_emblem(k, size, loc):
+    bpy.ops.mesh.primitive_plane_add(size=size, location=loc)
+    return _fin(bpy.context.object, emblem_mat(k.f))
+
+def emblem_plate(k, size, loc, lean=0.45):
+    """阵营徽记牌：立在建筑正面，往后仰一点，从斜上方看得更正。"""
+    bpy.ops.mesh.primitive_plane_add(size=size, location=loc, rotation=(math.pi / 2 - lean, 0, 0))
+    return _fin(bpy.context.object, emblem_mat(k.f))
+
 class Kit:
     """一个阵营的造型工具箱：同一种“块”在不同阵营长得不一样。"""
     def __init__(self, f):
@@ -153,6 +221,11 @@ class Kit:
         self.TREAD = mat("tread", "#24272C", 0.8)
         self.SKIN = mat("skin", "#F2C9A8", 0.6)
         self.WOOD = mat("wood", "#7A5634", 0.8)
+        # 墙面带阵营纹样的版本
+        wall_hex = {"bastion": p["main"], "tide": p["acc"], "echo": p["sub"], "canopy": "#7A5634", "neon": p["sub"]}[f]
+        self.WP = patmat(f, wall_hex, 0.55, 0.3 if f == "echo" else 0.05)
+        self.SP = patmat(f, p["sub"], 0.6, 0.35 if f in ("bastion", "echo") else 0.0)
+        self.MP = patmat(f, p["main"], 0.45, 0.1)
 
 # ---------------------------------------------------------------- 几何积木
 
@@ -668,22 +741,28 @@ def flourish(k, sx, sy, z, loc):
         for i in range(-3, 4):
             ball(0.028, (x + i * sx * 0.13, y - sy / 2 - 0.01, z), k.G)
 
-def wall(k, sx, sy, sz, loc, roof=True):
+def wall(k, sx, sy, sz, loc, roof=True, emblem=True):
     """通用主体：主色墙 + 浅色顶，配阵营装饰。loc 是底面中心。"""
     x, y, z = loc
     f = k.f
-    wallm = {"bastion": k.M, "tide": k.A, "echo": k.S, "canopy": k.WOOD, "neon": k.S}[f]
-    topm = {"bastion": k.S, "tide": k.M, "echo": k.M, "canopy": k.M, "neon": k.M}[f]
+    wallm = k.WP
+    topm = k.SP if f == "bastion" else k.MP
     bev = {"bastion": 0.04, "tide": 0.12, "echo": 0.0, "canopy": 0.06, "neon": 0.06}[f]
     box(sx, sy, sz, (x, y, z + sz / 2), wallm, bevel=bev, seg=2 if f in ("tide", "neon") else 1)
     if roof:
         box(sx * 1.04, sy * 1.04, 0.06, (x, y, z + sz + 0.03), topm, bevel=0.02)
     flourish(k, sx, sy, z + sz * 0.75, loc)
+    if emblem and sx >= 0.45:
+        # 屋顶平铺一枚徽记：模型沿 Y 拉长后，从斜上方看正好是正的
+        es = min(sx, sy) * 0.62
+        roof_emblem(k, es, (x, y, z + sz + (0.065 if roof else 0.005)))
 
 def b_hq(k, s):
     k_pad(k, s)
     f = k.f
-    wall(k, s * 0.72, s * 0.56, 0.42, (0, 0.04, 0.05))
+    wall(k, s * 0.72, s * 0.56, 0.42, (0, 0.04, 0.05), emblem=False)
+    for sx in (-1, 1):
+        roof_emblem(k, s * 0.2, (sx * s * 0.22, -s * 0.06, 0.545))
     # 中央指挥塔
     cyl(0.32, 0.6, (0, 0.1, 0.77), k.S if f != "canopy" else k.WOOD, n=6 if f == "bastion" else (4 if f == "echo" else 16), smooth=f in ("tide", "neon"))
     cyl(0.36, 0.06, (0, 0.1, 1.08), k.M, n=6 if f == "bastion" else (4 if f == "echo" else 16))
@@ -691,7 +770,8 @@ def b_hq(k, s):
     # 两侧旗杆
     for sx in (-1, 1):
         cyl(0.02, 0.9, (sx * s * 0.34, -s * 0.24, 0.5), k.D, n=6)
-        box(0.24, 0.012, 0.15, (sx * s * 0.34 + 0.12, -s * 0.24, 0.85), k.M)
+        box(0.34, 0.012, 0.3, (sx * s * 0.34 + sx * 0.18, -s * 0.24, 0.8), k.M)
+        emblem_plate(k, 0.26, (sx * s * 0.34 + sx * 0.18, -s * 0.24 - 0.012, 0.8), lean=0.0)
     # 大门
     box(0.42, 0.05, 0.28, (0, -s * 0.24 - 0.01, 0.19), k.D)
     if f == "neon":
@@ -725,24 +805,29 @@ def b_refinery(k, s):
 def b_barracks(k, s):
     k_pad(k, s)
     f = k.f
-    wallm = {"bastion": k.M, "tide": k.A, "echo": k.S, "canopy": k.WOOD, "neon": k.S}[f]
-    box(s * 0.7, s * 0.42, 0.3, (0, 0.14, 0.2), wallm, bevel=0.03)
-    prism_roof(k, s * 0.76, s * 0.5, 0.28, (0, 0.14, 0.35), k.M)
+    box(s * 0.7, s * 0.42, 0.3, (0, 0.14, 0.2), k.WP, bevel=0.03)
+    prism_roof(k, s * 0.76, s * 0.5, 0.28, (0, 0.14, 0.35), k.MP)
+    # 前坡上贴一枚徽记，顺着坡度
+    slope = math.atan2(0.28, s * 0.25)
+    bpy.ops.mesh.primitive_plane_add(size=s * 0.2, location=(0, 0.14 - s * 0.125, 0.35 + 0.14 + 0.012), rotation=(slope, 0, 0))
+    _fin(bpy.context.object, emblem_mat(f))
     flourish(k, s * 0.7, s * 0.42, 0.3, (0, 0.14, 0))
     box(0.22, 0.04, 0.2, (0, -s * 0.07 + 0.0, 0.15), k.D)
     # 训练场：几个木桩和一面旗
     for i in range(4):
         cyl(0.03, 0.18, (-0.5 + i * 0.22, -s * 0.33, 0.14), k.WOOD, n=6)
     cyl(0.018, 0.7, (s * 0.38, -s * 0.34, 0.4), k.D, n=6)
-    box(0.22, 0.012, 0.13, (s * 0.38 + 0.11, -s * 0.34, 0.68), k.G if f in ("echo", "neon") else k.M)
+    box(0.3, 0.012, 0.26, (s * 0.38 + 0.15, -s * 0.34, 0.6), k.G if f in ("echo", "neon") else k.M)
+    emblem_plate(k, 0.22, (s * 0.38 + 0.15, -s * 0.34 - 0.012, 0.6), lean=0.0)
+
 
 def b_factory(k, s):
     k_pad(k, s)
     f = k.f
     # 机库：半圆筒顶
-    wallm = {"bastion": k.S, "tide": k.A, "echo": k.S, "canopy": k.WOOD, "neon": k.S}[f]
-    box(s * 0.62, s * 0.6, 0.22, (-s * 0.06, s * 0.08, 0.16), wallm, bevel=0.02)
-    hangar(k, s * 0.62, s * 0.6, (-s * 0.06, s * 0.08, 0.27), k.M)
+    box(s * 0.62, s * 0.6, 0.22, (-s * 0.06, s * 0.08, 0.16), k.SP if f in ("bastion", "echo", "neon") else k.WP, bevel=0.02)
+    hangar(k, s * 0.62, s * 0.6, (-s * 0.06, s * 0.08, 0.27), k.MP)
+    roof_emblem(k, s * 0.24, (-s * 0.06, s * 0.02, 0.27 + s * 0.31 + 0.02))
     # 大门（正面）
     box(s * 0.36, 0.04, 0.34, (-s * 0.06, -s * 0.22 - 0.01, 0.22), k.D)
     for i in range(4):
@@ -758,7 +843,7 @@ def b_factory(k, s):
 def b_turret(k, s):
     k_pad(k, s)
     f = k.f
-    cyl(0.32, 0.22, (0, 0, 0.16), k.S, n=6 if f == "bastion" else (4 if f == "echo" else 16))
+    cyl(0.32, 0.22, (0, 0, 0.16), k.SP, n=6 if f == "bastion" else (4 if f == "echo" else 16))
     cyl(0.25, 0.06, (0, 0, 0.3), k.M, n=6 if f == "bastion" else (4 if f == "echo" else 16))
     top = 0.42
     if f == "neon":
@@ -793,7 +878,7 @@ def b_radar(k, s):
 def b_tech(k, s):
     k_pad(k, s)
     f = k.f
-    cyl(s * 0.36, 0.2, (0, 0, 0.15), k.S, n=8 if f != "tide" else 24)
+    cyl(s * 0.36, 0.2, (0, 0, 0.15), k.SP, n=8 if f != "tide" else 24)
     flourish(k, s * 0.6, s * 0.6, 0.2, (0, 0, 0))
     # 玻璃穹顶 + 发光尖塔
     ball(s * 0.3, (0, 0, 0.25), mat(f + "dome", PAL[f]["glass"], 0.05, 0, 0.35, alpha=0.55), scale=(1, 1, 0.75))
@@ -817,6 +902,69 @@ def build_ore(variant):
         cone(0.06 + rnd.random() * 0.04, h, (math.cos(a) * r, math.sin(a) * r, h / 2), k.SAND, n=5,
              rot=(rnd.uniform(-0.3, 0.3), rnd.uniform(-0.3, 0.3), rnd.random()))
     ball(0.42, (0, 0, -0.02), mat("orebed", "#8E6A3C", 0.9), scale=(1, 1, 0.08), ico=True, sub=1, smooth=False)
+
+# ---------------------------------------------------------------- 地面点缀（中立，沙漠色系）
+
+def build_prop(v):
+    import random
+    rnd = random.Random(v * 31 + 7)
+    stone = mat("stone", "#B98E5E", 0.9); stone2 = mat("stone2", "#8F6A45", 0.9)
+    olive = mat("olive", "#7E8F3E", 0.85); olive2 = mat("olive2", "#5E7032", 0.85)
+    rust = mat("rust", "#8A4A2C", 0.75, 0.3); steel = mat("steel", "#6B7078", 0.5, 0.6)
+    pale = mat("palecrystal", "#C9D7DE", 0.3); bone = mat("bleach", "#E8DCC4", 0.7)
+    if v in (0, 1):          # 风蚀岩：两三块压扁的多面石
+        for i in range(2 + v):
+            r = 0.16 + rnd.random() * 0.14
+            a = rnd.random() * math.tau; d = rnd.random() * 0.18
+            ball(r, (math.cos(a) * d, math.sin(a) * d, r * 0.35), stone if i % 2 == 0 else stone2,
+                 scale=(1, 0.8 + rnd.random() * 0.4, 0.55 + rnd.random() * 0.3), ico=True, sub=1, smooth=False)
+    elif v == 2:             # 干灌木：一团低矮的多面球
+        for i in range(6):
+            a = rnd.random() * math.tau; d = rnd.random() * 0.16
+            r = 0.08 + rnd.random() * 0.06
+            ball(r, (math.cos(a) * d, math.sin(a) * d, r * 0.9), olive if i % 2 else olive2, ico=True, sub=1, smooth=False)
+    elif v == 3:             # 铃柱：一节节叠起来的圆柱植物
+        z = 0.0
+        for i in range(4):
+            r = 0.1 - i * 0.015
+            ball(r, (0, 0, z + r), olive if i % 2 == 0 else olive2, scale=(1, 1, 1.1))
+            z += r * 1.8
+        ball(0.06, (0.11, 0, 0.18), olive2); ball(0.05, (0.15, 0, 0.26), olive)
+        ball(0.035, (0, 0, z + 0.02), mat("bloom", "#FF7A6B", 0.5))
+    elif v == 4:             # 枯竭的辉砂：失去光泽的晶片，半埋在沙里
+        for i in range(4):
+            a = rnd.random() * math.tau; d = rnd.random() * 0.15
+            h = 0.12 + rnd.random() * 0.16
+            cone(0.05, h, (math.cos(a) * d, math.sin(a) * d, h * 0.3), pale, n=5,
+                 rot=(rnd.uniform(-0.6, 0.6), rnd.uniform(-0.6, 0.6), 0))
+    elif v == 5:             # 战车残骸：斜插的装甲板 + 一只轮子
+        box(0.42, 0.06, 0.24, (0, 0, 0.1), rust, rot=(0.5, 0.2, 0.4))
+        cyl(0.11, 0.06, (0.2, -0.12, 0.08), steel, n=10, rot=(0, math.pi / 2, 0.3))
+        box(0.12, 0.12, 0.05, (-0.18, 0.1, 0.03), steel, rot=(0, 0, 0.7))
+    elif v == 6:             # 断柱：风化的石柱残桩和散落的石块
+        cyl(0.13, 0.3, (0, 0, 0.15), bone, n=10)
+        cyl(0.15, 0.05, (0, 0, 0.32), bone, n=10, rot=(0.12, 0.05, 0))
+        for i in range(3):
+            box(0.08, 0.06, 0.05, (0.2 - i * 0.12, -0.18, 0.025), bone, rot=(0, 0, rnd.random()))
+    else:                    # 草丛：一撮细长的锥
+        for i in range(9):
+            a = rnd.random() * math.tau; d = rnd.random() * 0.12
+            h = 0.12 + rnd.random() * 0.12
+            cone(0.018, h, (math.cos(a) * d, math.sin(a) * d, h / 2), olive if i % 2 else olive2, n=4,
+                 rot=(rnd.uniform(-0.4, 0.4), rnd.uniform(-0.4, 0.4), 0))
+
+def do_props():
+    atlas = new_atlas("Props")
+    s, cam = reset()
+    for v in range(8):
+        clear_parts()
+        build_prop(v)
+        root = join_parts()
+        root.scale = (1, 1 / math.sin(math.radians(ELEV)), 1.2)
+        out = "%s/prop%d.png" % (TMP, v)
+        shoot(root, cam, (0, 0, 0.1), 1.0, 72, 72, out)
+        write_imageset(atlas, "prop%d" % v, out)
+        print("prop", v, "done", flush=True)
 
 # ---------------------------------------------------------------- 渲染 + 后处理
 
@@ -911,12 +1059,13 @@ def new_atlas(name):
 
 def do_faction(f):
     fi = FACTIONS.index(f)
-    atlas = new_atlas("F%d" % fi)
+    only_buildings = ARGS.what == "buildings"
+    atlas = os.path.join(XC, "F%d.spriteatlas" % fi) if only_buildings else new_atlas("F%d" % fi)
     k = None
     s, cam = reset()
     k = Kit(f)
     for role in ROLES:
-        if ARGS.role and role != ARGS.role:
+        if only_buildings or (ARGS.role and role != ARGS.role):
             continue
         clear_parts()
         UNIT_BUILDERS[role](k)
@@ -999,12 +1148,14 @@ if __name__ == "__main__":
     ap.add_argument("--what", default="all")  # all / units / ore / portraits
     ARGS = ap.parse_args()
     os.makedirs(TMP, exist_ok=True)
-    if ARGS.what in ("all", "units"):
+    if ARGS.what in ("all", "units", "buildings"):
         for f in FACTIONS:
             if ARGS.only and f != ARGS.only:
                 continue
             do_faction(f)
     if ARGS.what in ("all", "ore"):
         do_ore()
+    if ARGS.what in ("all", "props"):
+        do_props()
     if ARGS.what in ("all", "portraits"):
         do_portraits()
