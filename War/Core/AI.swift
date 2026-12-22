@@ -18,21 +18,22 @@ public struct AIProfile {
     public var skillQuality: Double         // 用技能的时机好坏（0–1）
     public var focusFire: Bool
     public var extraProducers: Bool
+    public var econDiscipline: Double = 0.5  // 多大概率先攒钱造建筑和采砂车，而不是一股脑出兵
 
     public static func of(_ d: Difficulty) -> AIProfile {
         switch d {
         case .rookie:
             return AIProfile(strategicInterval: 4, tacticalInterval: 2.5, harvestersPerRefinery: 1, maxRefineries: 1, attackValue: 2500, attackRatio: 1.6,
                              buildDelay: 8, maxTurrets: 1, skipProduction: 0.45, retreat: false, counter: false, expand: false,
-                             protectCommander: false, skillQuality: 0.3, focusFire: false, extraProducers: false)
+                             protectCommander: false, skillQuality: 0.3, focusFire: false, extraProducers: false, econDiscipline: 0.2)
         case .normal:
             return AIProfile(strategicInterval: 3, tacticalInterval: 2, harvestersPerRefinery: 2, maxRefineries: 2, attackValue: 3500, attackRatio: 1.3,
                              buildDelay: 3, maxTurrets: 2, skipProduction: 0.2, retreat: false, counter: false, expand: false,
-                             protectCommander: false, skillQuality: 0.55, focusFire: false, extraProducers: false)
+                             protectCommander: false, skillQuality: 0.55, focusFire: false, extraProducers: false, econDiscipline: 0.45)
         case .veteran:
             return AIProfile(strategicInterval: 2, tacticalInterval: 1.3, harvestersPerRefinery: 2, maxRefineries: 2, attackValue: 4500, attackRatio: 1.1,
                              buildDelay: 1.5, maxTurrets: 2, skipProduction: 0.08, retreat: true, counter: false, expand: false,
-                             protectCommander: false, skillQuality: 0.75, focusFire: false, extraProducers: false)
+                             protectCommander: false, skillQuality: 0.75, focusFire: false, extraProducers: false, econDiscipline: 0.65)
         case .brutal:
             return .best
         }
@@ -41,7 +42,7 @@ public struct AIProfile {
     /// 最强决策档：残酷 AI 和玩家的全托管都用它。
     public static let best = AIProfile(strategicInterval: 1, tacticalInterval: 0.6, harvestersPerRefinery: 3, maxRefineries: 3, attackValue: 4500, attackRatio: 1.15,
                                        buildDelay: 0, maxTurrets: 3, skipProduction: 0, retreat: true, counter: true, expand: true,
-                                       protectCommander: true, skillQuality: 1.0, focusFire: true, extraProducers: true)
+                                       protectCommander: true, skillQuality: 1.0, focusFire: true, extraProducers: true, econDiscipline: 1.0)
 }
 
 public final class AIController {
@@ -60,6 +61,8 @@ public final class AIController {
     private var enemyArmySeen = 0.0
     private var enemyMix: [UnitRole: Double] = [:]
     private var lastThreat: Vec2? = nil
+    private var threatSeenAt = -100.0
+    private var searchIndex = 0
     private var attackStartedAt = 0.0
 
     public init(playerId: Int, profile: AIProfile, seed: UInt64) {
@@ -121,13 +124,16 @@ public final class AIController {
                 w.cancelBuilding(playerId)
             }
         }
-        // 2. 选下一座建筑
+        // 2. 选下一座建筑；钱不够时按纪律性决定要不要先攒钱
+        var reserve = 0.0
         if p.buildJob == nil && w.time >= busyUntil, let next = nextBuilding(w) {
-            w.queueBuilding(playerId, next)
+            let cost = Double(GameData.building(p.faction, next).cost)
+            if p.money >= cost { w.queueBuilding(playerId, next) }
+            else if lastThreat == nil || w.time - threatSeenAt > 20, rng.chance(profile.econDiscipline) { reserve = cost }
         }
         // 3. 生产单位
         if rng.chance(profile.skipProduction) { return }
-        produce(w)
+        produce(w, reserve: reserve)
     }
 
     private func nextBuilding(_ w: World) -> BuildingKind? {
@@ -139,7 +145,7 @@ public final class AIController {
         func want(_ k: BuildingKind) -> BuildingKind? {
             guard w.canBuild(playerId, k) else { return nil }
             if margin - drain(k) < 0 && k != .power { return .power }
-            return Double(GameData.building(f, k).cost) <= p.money + 400 ? k : nil
+            return k
         }
         if margin < 0 { return .power }
         if n(.power) == 0 { return .power }
@@ -155,7 +161,7 @@ public final class AIController {
         if profile.expand && n(.refinery) < profile.maxRefineries && oreFarFromRefineries(w) { return want(.refinery) }
         if profile.extraProducers {
             if n(.factory) < 2 && p.money > 2500 { return want(.factory) }
-            if n(.barracks) < 2 && p.money > 2000 { return want(.barracks) }
+            if n(.barracks) < 2 && p.money > 1500 { return want(.barracks) }
         }
         if margin < 60 { return want(.power) }
         return nil
@@ -234,16 +240,18 @@ public final class AIController {
         return best
     }
 
-    private func produce(_ w: World) {
+    private func produce(_ w: World, reserve buildingReserve: Double) {
         let p = w.player(playerId)
         let f = p.faction
         let refs = w.count(playerId, .refinery)
         let harvesters = w.units.filter { $0.owner == playerId && $0.alive && $0.def.role == .harvester }.count
         let queuedHarv = (p.unitQueues[.factory] ?? []).filter { GameData.units[$0.defId].role == .harvester }.count
-        // 留钱给下一座关键建筑
-        let reserve: Double = (w.count(playerId, .factory) == 0 || w.count(playerId, .refinery) == 0) ? 1200 : 0
-        if w.has(playerId, .factory) && harvesters + queuedHarv < min(refs * profile.harvestersPerRefinery, 7) && p.money >= 1000 {
-            w.queueUnit(playerId, GameData.unit(f, .harvester))
+        var reserve = buildingReserve
+        if w.count(playerId, .factory) == 0 || w.count(playerId, .refinery) == 0 { reserve = max(reserve, 1200) }
+        let harvTarget = min(refs * profile.harvestersPerRefinery, 9)
+        if w.has(playerId, .factory) && harvesters + queuedHarv < harvTarget {
+            if p.money >= 1000 { w.queueUnit(playerId, GameData.unit(f, .harvester)) }
+            else if rng.chance(profile.econDiscipline) && (lastThreat == nil || w.time - threatSeenAt > 20) { reserve = max(reserve, 1000) }
         }
         guard doDefense || doOffense || doEconomy else { return }
         for k in [BuildingKind.barracks, .factory] {
@@ -317,6 +325,7 @@ public final class AIController {
         }
         if let t = threat, doDefense {
             lastThreat = t
+            threatSeenAt = w.time
             let defenders = army.filter { $0.pos.dist(t) < 26 && !($0.def.role == .commander && profile.protectCommander && $0.hp < $0.maxHp * 0.35) }
             // 小股骚扰只派一部分
             var sent = 0.0
@@ -434,7 +443,19 @@ public final class AIController {
             }
             return scored.min { $0.1 < $1.1 }?.0
         }
-        return enemyBaseGuess(w)
+        // 什么都不知道：在地图上按离敌方出生点由近到远搜一遍
+        let start = enemyBaseGuess(w)
+        if w.isVisible(start, to: playerId) {
+            var pts: [Vec2] = []
+            let step = 8
+            for y in stride(from: 4, to: w.map.height, by: step) { for x in stride(from: 4, to: w.map.width, by: step) {
+                let v = Vec2(Double(x), Double(y))
+                if !w.isVisible(v, to: playerId) && w.map.terrain[w.map.idx(x, y)] != .rock { pts.append(v) }
+            } }
+            pts.sort { $0.dist(start) < $1.dist(start) }
+            if !pts.isEmpty { searchIndex += 1; return pts[min(pts.count - 1, searchIndex % max(1, min(4, pts.count)))] }
+        }
+        return start
     }
 
     private func targetGone(_ w: World, _ t: Vec2) -> Bool {
@@ -476,14 +497,16 @@ public final class AIController {
             if go { w.useSkill(playerId, ult: false) }
         }
         if w.ultReady(playerId) {
-            var go = false
+            var isConstruction = false
+            if case .construction = cd.ult { isConstruction = true }
+            var go = p.heat >= GameData.heatMax - 1 && (enemiesNear(7).0 > 0 || isConstruction)
             switch cd.ult {
             case .construction:
                 let busy = p.buildJob.map { !$0.ready } ?? false
-                go = busy && ((p.unitQueues[.factory]?.count ?? 0) + (p.unitQueues[.barracks]?.count ?? 0)) >= 2
-            case .restore(let r, _, _): go = alliesHurt(r) >= 4
-            case .strike(let r, _, _): go = enemiesNear(r).1 >= 1500
-            default: go = enemiesNear(7).1 >= (quality > 0.7 ? 1800 : 600)
+                go = go || busy || ((p.unitQueues[.factory]?.count ?? 0) + (p.unitQueues[.barracks]?.count ?? 0)) >= 3
+            case .restore(let r, _, _): go = go || alliesHurt(r) >= 4
+            case .strike(let r, _, _): go = go || enemiesNear(r).1 >= 1200
+            default: go = go || enemiesNear(7).1 >= (quality > 0.7 ? 1500 : 600)
             }
             if go { w.useSkill(playerId, ult: true) }
         }

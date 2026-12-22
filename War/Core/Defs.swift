@@ -218,7 +218,7 @@ public enum GameData {
     private static func applyFaction(_ d: inout UnitDef) {
         switch d.faction {
         case .bastion:
-            if d.role == .tank { d.hp *= 1.2; d.speed *= 0.9; d.cost = 750 }
+            if d.role == .tank { d.hp *= 1.25; d.speed *= 0.95 }
             if d.role == .infantry { d.hp *= 1.15 }
             if d.role == .special {
                 d.cost = 1300; d.buildTime = 15; d.hp = 1200; d.speed = 1.0; d.radius = 0.6; d.deployable = true
