@@ -967,7 +967,7 @@ public final class World {
     @inline(__always) public func forNearby(_ p: Vec2, _ r: Double, _ body: (Unit) -> Void) {
         let x0 = clamp(Int(p.x - r) / bucketSize, 0, bucketsW - 1), x1 = clamp(Int(p.x + r) / bucketSize, 0, bucketsW - 1)
         let y0 = clamp(Int(p.y - r) / bucketSize, 0, bucketsW - 1), y1 = clamp(Int(p.y + r) / bucketSize, 0, bucketsW - 1)
-        for by in y0...y1 { for bx in x0...x1 { for u in buckets[by * bucketsW + bx] { body(u) } } }
+        for by in y0...y1 { for bx in x0...x1 { for u in buckets[by * bucketsW + bx] where u.hp > 0 { body(u) } } }
     }
 
     /// 半径 r 内（粗筛）的单位
@@ -975,7 +975,8 @@ public final class World {
         let x0 = clamp(Int(p.x - r) / bucketSize, 0, bucketsW - 1), x1 = clamp(Int(p.x + r) / bucketSize, 0, bucketsW - 1)
         let y0 = clamp(Int(p.y - r) / bucketSize, 0, bucketsW - 1), y1 = clamp(Int(p.y + r) / bucketSize, 0, bucketsW - 1)
         var out: [Unit] = []
-        for by in y0...y1 { for bx in x0...x1 { out.append(contentsOf: buckets[by * bucketsW + bx]) } }
+        // 只返回活着的：桶在每次模拟开始时重建，清理后死掉的单位不能被技能"治活"
+        for by in y0...y1 { for bx in x0...x1 { for u in buckets[by * bucketsW + bx] where u.hp > 0 { out.append(u) } } }
         return out
     }
 }
