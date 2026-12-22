@@ -60,6 +60,7 @@ struct MinimapSnapshot: Equatable {
     var myBuildings: [CGRect] = []
     var enemyBuildings: [CGRect] = []
     var camera: CGRect = .zero
+    var extent = 0
 }
 
 struct Bubble: Identifiable, Equatable {
@@ -278,17 +279,19 @@ final class GameSession: ObservableObject {
         let w = world
         var m = MinimapSnapshot()
         let W = Double(w.map.width), H = Double(w.map.height)
+        let X0 = w.map.minX, Y0 = w.map.minY
+        m.extent = w.map.extentVersion
         for u in w.units where u.alive && u.def.role != .decoy || (u.alive && u.owner != me) {
-            let pt = CGPoint(x: u.pos.x / W, y: 1 - u.pos.y / H)
+            let pt = CGPoint(x: (u.pos.x - X0) / W, y: 1 - (u.pos.y - Y0) / H)
             if u.owner == me { m.mine.append(pt) } else if w.targetable(u, by: me) { m.enemy.append(pt) }
         }
         for b in w.buildings where b.alive {
-            let r = CGRect(x: Double(b.origin.x) / W, y: 1 - Double(b.origin.y + b.def.size) / H, width: Double(b.def.size) / W, height: Double(b.def.size) / H)
+            let r = CGRect(x: (Double(b.origin.x) - X0) / W, y: 1 - (Double(b.origin.y + b.def.size) - Y0) / H, width: Double(b.def.size) / W, height: Double(b.def.size) / H)
             if b.owner == me { m.myBuildings.append(r) }
         }
         for (_, info) in w.player(me).knownBuildings {
             let s = 2.0
-            m.enemyBuildings.append(CGRect(x: (info.1.x - s / 2) / W, y: 1 - (info.1.y + s / 2) / H, width: s / W, height: s / H))
+            m.enemyBuildings.append(CGRect(x: (info.1.x - s / 2 - X0) / W, y: 1 - (info.1.y + s / 2 - Y0) / H, width: s / W, height: s / H))
         }
         m.camera = cameraRect
         if m != minimap { minimap = m }

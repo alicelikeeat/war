@@ -189,8 +189,8 @@ public final class AIController {
         guard !refs.isEmpty else { return true }
         // 门口的矿还剩多少
         var near = 0.0
-        for i in 0..<(w.map.width * w.map.height) where w.map.ore[i] > 0 {
-            let c = Cell(i % w.map.width, i / w.map.width).center
+        for i in w.oreCells where w.map.ore[i] > 0 {
+            let c = w.map.cellAt(i).center
             if refs.contains(where: { $0.center.dist(c) < 9 }) { near += w.map.ore[i] }
         }
         return near < 3000 * Double(refs.count)
@@ -242,13 +242,13 @@ public final class AIController {
         var bestScore = -1.0
         let own = w.buildingsOf(playerId)
         let refs = own.filter { $0.def.kind == .refinery }
-        for i in 0..<(w.map.width * w.map.height) where w.map.ore[i] > 150 {
-            let c = Cell(i % w.map.width, i / w.map.width).center
+        for i in w.oreCells where w.map.ore[i] > 150 {
+            let c = w.map.cellAt(i).center
             guard own.contains(where: { $0.center.dist(c) < GameData.buildRadius + 3 }) else { continue }
             if refs.contains(where: { $0.center.dist(c) < 5 }) { continue }
             var s = 0.0
-            for j in 0..<(w.map.width * w.map.height) where w.map.ore[j] > 0 {
-                let cj = Cell(j % w.map.width, j / w.map.width).center
+            for j in w.oreCells where w.map.ore[j] > 0 {
+                let cj = w.map.cellAt(j).center
                 if cj.dist(c) < 4 { s += w.map.ore[j] }
             }
             s -= c.dist(base) * 20
@@ -318,7 +318,7 @@ public final class AIController {
         if let hq = p.knownBuildings.values.first(where: { $0.0 == .hq }) { return hq.1 }
         if let any = p.knownBuildings.values.min(by: { $0.1.dist(base) < $1.1.dist(base) }) { return any.1 }
         let starts = w.map.startCells.map { $0.center }
-        return starts.max { $0.dist(base) < $1.dist(base) } ?? Vec2(Double(w.map.width) / 2, Double(w.map.height) / 2)
+        return starts.max { $0.dist(base) < $1.dist(base) } ?? w.map.center
     }
 
     private func tactical(_ w: World) {
@@ -480,7 +480,7 @@ public final class AIController {
         if w.isVisible(start, to: playerId) {
             var pts: [Vec2] = []
             let step = 8
-            for y in stride(from: 4, to: w.map.height, by: step) { for x in stride(from: 4, to: w.map.width, by: step) {
+            for y in stride(from: w.map.oy + 4, to: w.map.oy + w.map.height, by: step) { for x in stride(from: w.map.ox + 4, to: w.map.ox + w.map.width, by: step) {
                 let v = Vec2(Double(x), Double(y))
                 if !w.isVisible(v, to: playerId) && w.map.terrain[w.map.idx(x, y)] != .rock { pts.append(v) }
             } }

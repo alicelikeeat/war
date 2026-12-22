@@ -19,6 +19,7 @@ if args.count > 1 && args[1] == "trace" {
     let sd = UInt64(args.count > 4 ? args[4] : "7") ?? 7
     var setup = MatchSetup(seed: sd, factions: [a, b])
     setup.maxTime = 30 * 60
+    if args.count > 5 { setup.mode = args[5] == "infinite" ? .infinite : .classic }
     let m = Match(setup: setup, humanId: nil, difficulties: [0: .veteran, 1: .veteran])
     m.setAutopilot(.full, for: 0)
     let w = m.world
@@ -72,6 +73,19 @@ for v in (ProcessInfo.processInfo.environment["AI_VARIANT"] ?? "").split(separat
     print("== 试验参数 \(v)")
 }
 
+// 地图玩法：MAP_MODE=classic（默认）/ infinite / city（随机城市地形）
+let mapMode = ProcessInfo.processInfo.environment["MAP_MODE"] ?? "classic"
+print("== 地图玩法 \(mapMode)")
+func applyMap(_ setup: inout MatchSetup, _ seed: UInt64) {
+    switch mapMode {
+    case "infinite": setup.mode = .infinite
+    case "city":
+        setup.mode = .city
+        setup.style = CityTerrain.allCases[Int(seed % UInt64(CityTerrain.allCases.count))].style(size: [64, 72, 80][Int(seed / 7 % 3)])
+    default: break
+    }
+}
+
 var jobs: [Job] = []
 let diffs: [Difficulty] = quick ? [.veteran] : [.normal, .veteran, .brutal]
 var seed: UInt64 = 1000
@@ -102,6 +116,7 @@ DispatchQueue.concurrentPerform(iterations: jobs.count) { i in
     factions[me] = j.mine; factions[other] = j.theirs
     var setup = MatchSetup(seed: j.seed, factions: factions)
     setup.maxTime = 30 * 60
+    applyMap(&setup, j.seed)
     let m = Match(setup: setup, humanId: nil, difficulties: [me: .veteran, other: j.diff])
     if j.autopilot { m.setAutopilot(.full, for: me) }
     let winner = m.runToEnd()

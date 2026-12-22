@@ -326,34 +326,40 @@ final class TextureBank {
         }
     }
 
-    private static func drawTerrainBase(_ ctx: UIGraphicsImageRendererContext, _ m: GameMap, _ px: Int, _ rng: inout RNG) {
+    private static func drawTerrainBase(_ ctx: UIGraphicsImageRendererContext, _ m: GameMap, _ px: Int, _ x0: Int, _ y0: Int, _ w: Int, _ h: Int) {
         let c = ctx.cgContext
-        for y in 0..<m.height {
-            for x in 0..<m.width {
-                let tt = m.terrain[m.idx(x, y)]
-                let jitter: Double = rng.range(-0.01, 0.01)
+        for y in y0..<(y0 + h) {
+            for x in x0..<(x0 + w) {
+                let cx = clamp(x, m.ox, m.ox + m.width - 1), cy = clamp(y, m.oy, m.oy + m.height - 1)
+                let tt = m.terrain[m.idx(cx, cy)]
+                let jitter = (GameMap.hash(x, y, 77) - 0.5) * 0.02
                 let n = CGFloat(TextureBank.dune(x, y) + jitter)
                 c.setFillColor(TextureBank.groundColor(tt, n).cgColor)
-                c.fill(CGRect(x: x * px, y: (m.height - 1 - y) * px, width: px, height: px))
+                c.fill(CGRect(x: (x - x0) * px, y: (y0 + h - 1 - y) * px, width: px, height: px))
             }
         }
     }
 
-    private static func drawTerrainDetails(_ ctx: UIGraphicsImageRendererContext, _ m: GameMap, _ px: Int, _ W: Int, _ H: Int, _ blurred: CGImage?, _ rng: inout RNG) {
-        func t(_ x: Int, _ y: Int) -> Terrain? { (x >= 0 && y >= 0 && x < m.width && y < m.height) ? m.terrain[m.idx(x, y)] : nil }
+    private static func drawTerrainDetails(_ ctx: UIGraphicsImageRendererContext, _ m: GameMap, _ px: Int, _ x0: Int, _ y0: Int, _ w: Int, _ h: Int, _ pad: Int, _ blurred: CGImage?) {
+        func t(_ x: Int, _ y: Int) -> Terrain? { m.inBounds(x, y) ? m.terrain[m.idx(x, y)] : nil }
         func wet(_ v: Terrain?) -> Bool { v == .water || v == .shallow }
+        var rng = RNG(seed: UInt64(bitPattern: Int64(x0 &* 73856093 ^ y0 &* 19349663)) ^ m.seed)
         let c = ctx.cgContext
+        let W = w * px, H = h * px
         if let b = blurred {
+            // 模糊图比这块多出 pad 格的边，用来让相邻地块接缝处一致
+            let pp = CGFloat(pad * px)
             c.saveGState(); c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1)
-            c.draw(b, in: CGRect(x: 0, y: 0, width: W, height: H)); c.restoreGState()
+            c.draw(b, in: CGRect(x: -pp, y: -pp, width: CGFloat(W) + 2 * pp, height: CGFloat(H) + 2 * pp)); c.restoreGState()
         }
         let P = CGFloat(px)
-        func rect(_ x: Int, _ y: Int) -> CGRect { CGRect(x: CGFloat(x) * P, y: CGFloat(m.height - 1 - y) * P, width: P, height: P) }
-        for y in 0..<m.height {
-            for x in 0..<m.width {
+        func rect(_ x: Int, _ y: Int) -> CGRect { CGRect(x: CGFloat(x - x0) * P, y: CGFloat(y0 + h - 1 - y) * P, width: P, height: P) }
+        for y in y0..<(y0 + h) {
+            for x in x0..<(x0 + w) {
+                guard m.inBounds(x, y) else { continue }
                 let tt = m.terrain[m.idx(x, y)]
                 let r = rect(x, y)
-                switch tt {
+            switch tt {
                 case .sand:
                     // 挨着水的沙子是湿的
                     if wet(t(x + 1, y)) || wet(t(x - 1, y)) || wet(t(x, y + 1)) || wet(t(x, y - 1)) {
@@ -409,25 +415,29 @@ final class TextureBank {
                     }
                 }
             }
+            }
         }
     }
 
-    static func terrain(_ m: GameMap, seed: UInt64) -> SKTexture {
-        let px = 12
-        let W = m.width * px, H = m.height * px
-        var rng = RNG(seed: seed ^ 0x7E44)
+    /// 一块地形贴图：绝对格子坐标 [x0, x0+w) × [y0, y0+h)。整块只画一次。
+    static func terrainChunk(_ m: GameMap, x0: Int, y0: Int, w: Int, h: Int) -> SKTexture {
+        let px = 12, pad = 2
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1
-        let size = CGSize(width: W, height: H)
-        // 第一层：底色 + 大尺度沙丘明暗，之后整体模糊
-        let base = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in drawTerrainBase(ctx, m, px, &rng) }
+        let bw = w + pad * 2, bh = h + pad * 2
+        // 第一层：底色 + 大尺度沙丘明暗（多画 pad 格的边），整体模糊
+        let base = UIGraphicsImageRenderer(size: CGSize(width: bw * px, height: bh * px), format: fmt).image { ctx in
+            drawTerrainBase(ctx, m, px, x0 - pad, y0 - pad, bw, bh)
+        }
         var blurred: CGImage? = base.cgImage
         if let ci = CIImage(image: base) {
             let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: ci.clampedToExtent(), kCIInputRadiusKey: 3.6])
             if let out = f?.outputImage?.cropped(to: ci.extent), let cg = CIContext().createCGImage(out, from: ci.extent) { blurred = cg }
         }
         // 第二层：清晰的细节（湿沙、浪花、崖壁、风纹），不模糊
-        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in drawTerrainDetails(ctx, m, px, W, H, blurred, &rng) }
+        let img = UIGraphicsImageRenderer(size: CGSize(width: w * px, height: h * px), format: fmt).image { ctx in
+            drawTerrainDetails(ctx, m, px, x0, y0, w, h, pad, blurred)
+        }
         let tex = SKTexture(image: img)
         tex.filteringMode = .linear
         return tex

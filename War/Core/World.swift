@@ -5,6 +5,8 @@ public struct MatchSetup {
     public var factions: [Faction]          // 每个玩家的阵营，下标 = 玩家 id
     public var startMoney: Double = 4000
     public var maxTime: Double = 30 * 60
+    public var mode: MapMode = .classic
+    public var style: MapStyle = .classic
     public init(seed: UInt64, factions: [Faction]) { self.seed = seed; self.factions = factions }
 }
 
@@ -28,26 +30,27 @@ public final class World {
     public var over = false
     let pathing: Pathing
     private var nextId = 1
-    private var oreCells: [Int] = []
+    public private(set) var oreCells: [Int] = []
     // 空间哈希：4×4 格一个桶
     private let bucketSize = 4
     private var bucketsW = 0
     private var buckets: [[Unit]] = []
+    private var usedBuckets: [Int] = []
     private var visCircles: [Int: [(Int, Int)]] = [:]
     private var firstBlood = false
     private var bcount: [[Int]] = []
 
     public init(setup: MatchSetup) {
         self.setup = setup
-        map = GameMap.generate(seed: setup.seed)
+        map = setup.mode == .infinite ? GameMap.generateInfinite(seed: setup.seed) : GameMap.generate(seed: setup.seed, style: setup.style)
         rng = RNG(seed: setup.seed ^ 0xA5A5_5A5A)
         pathing = Pathing(map: map)
-        bucketsW = (map.width + bucketSize - 1) / bucketSize
+        bucketsW = (max(map.worldW, map.worldH) + bucketSize - 1) / bucketSize
         buckets = Array(repeating: [], count: bucketsW * bucketsW)
-        for i in 0..<(map.width * map.height) where map.oreMax[i] > 0 { oreCells.append(i) }
+        for i in 0..<map.cellCount where map.oreMax[i] > 0 { oreCells.append(i) }
         bcount = Array(repeating: Array(repeating: 0, count: BuildingKind.allCases.count), count: setup.factions.count)
         for (i, f) in setup.factions.enumerated() {
-            let p = Player(id: i, team: i, faction: f, money: setup.startMoney, cells: map.width * map.height)
+            let p = Player(id: i, team: i, faction: f, money: setup.startMoney, cells: map.cellCount)
             players.append(p)
             let start = map.startCells[i % map.startCells.count]
             let hq = placeBuildingUnchecked(player: i, kind: .hq, origin: Cell(start.x - 1, start.y - 1))
@@ -335,7 +338,7 @@ public final class World {
     func exitPoint(of b: Building, mc: MoveClass) -> Vec2 {
         let s = b.def.size
         // 绕建筑一圈找可走的格子，优先下方（朝地图中心）
-        let toCenter = (Vec2(Double(map.width) / 2, Double(map.height) / 2) - b.center).normalized
+        let toCenter = (map.center - b.center).normalized
         var best: Cell? = nil
         var bestScore = Double.infinity
         for r in 0..<4 {
@@ -361,6 +364,7 @@ public final class World {
         tick += 1
         time += World.dt
         pathing.tick()
+        if map.infinite && tick % 15 == 1 { ensureExtent() }
         rebuildBuckets()
         updateStealthDetection()
         updatePlayers()
@@ -730,13 +734,13 @@ public final class World {
             let np = u.pos + v * dt
             let mc = u.def.moveClass
             let c = map.cellOf(np)
-            if map.passable(c.x, c.y, mc) && map.inBounds(Int(np.x), Int(np.y)) && np.x > 0 && np.y > 0 {
+            if map.passable(c.x, c.y, mc) && map.inBounds(Int(np.x), Int(np.y)) && np.x > map.minX && np.y > map.minY {
                 u.pos = np
             } else {
                 let px = Vec2(np.x, u.pos.y), py = Vec2(u.pos.x, np.y)
                 let cx = map.cellOf(px), cy = map.cellOf(py)
-                if map.passable(cx.x, cx.y, mc) && px.x > 0 && px.x < Double(map.width) { u.pos = px }
-                else if map.passable(cy.x, cy.y, mc) && py.y > 0 && py.y < Double(map.height) { u.pos = py }
+                if map.passable(cx.x, cx.y, mc) && px.x > map.minX && px.x < map.maxX { u.pos = px }
+                else if map.passable(cy.x, cy.y, mc) && py.y > map.minY && py.y < map.maxY { u.pos = py }
                 else {
                     // 被推进了不可走的格子：拉回最近的可走格
                     let here = map.cellOf(u.pos)
@@ -773,7 +777,7 @@ public final class World {
             else { u.vel = .zero }
         case .toOre:
             guard u.oreCell >= 0, map.ore[u.oreCell] > 1 else { u.harvestState = .seek; return }
-            let target = Cell(u.oreCell % map.width, u.oreCell / map.width).center
+            let target = map.cellAt(u.oreCell).center
             if u.pos.dist(target) < 0.6 { u.harvestState = .mining; u.vel = .zero } else { steer(u, to: target, mc: u.def.moveClass) }
         case .mining:
             u.vel = .zero
@@ -810,7 +814,7 @@ public final class World {
         var best: Int? = nil
         var bestScore = Double.infinity
         for i in oreCells where map.ore[i] > 40 {
-            let c = Cell(i % map.width, i / map.width).center
+            let c = map.cellAt(i).center
             var s = c.dist(u.pos) * 0.5 + c.dist(home) + Double(taken[i] ?? 0) * 6
             if map.ore[i] < 150 { s += 3 }
             // 别去敌人眼皮底下（看到敌方建筑附近的矿就绕开）
@@ -882,7 +886,6 @@ public final class World {
     }
 
     public func updateVisibility() {
-        let w = map.width, h = map.height
         for p in players {
             for i in 0..<p.visibility.count where p.visibility[i] == 2 { p.visibility[i] = 1 }
         }
@@ -890,7 +893,7 @@ public final class World {
             let c = map.cellOf(pos)
             for (dx, dy) in circle(Int(sight.rounded())) {
                 let x = c.x + dx, y = c.y + dy
-                if x >= 0 && y >= 0 && x < w && y < h { p.visibility[y * w + x] = 2 }
+                if map.inBounds(x, y) { p.visibility[map.idx(x, y)] = 2 }
             }
         }
         for u in units where u.alive { mark(players[u.owner], u.pos, u.def.sight) }
@@ -953,14 +956,40 @@ public final class World {
 
     // MARK: 空间哈希
 
+    /// 无尽模式：有单位走到已生成区域边缘附近时，把地图往外扩。
+    private func ensureExtent() {
+        let margin = 28.0
+        var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
+        for u in units where u.alive {
+            x0 = min(x0, u.pos.x); y0 = min(y0, u.pos.y); x1 = max(x1, u.pos.x); y1 = max(y1, u.pos.y)
+        }
+        guard x0.isFinite else { return }
+        let need = x0 - margin < map.minX || y0 - margin < map.minY || x1 + margin > map.maxX || y1 + margin > map.maxY
+        guard need else { return }
+        let oldCount = map.cellCount
+        guard let remap = map.grow(x0: Int(x0 - margin - 8), y0: Int(y0 - margin - 8), x1: Int(x1 + margin + 8), y1: Int(y1 + margin + 8)) else { return }
+        for p in players {
+            var v = [UInt8](repeating: 0, count: map.cellCount)
+            for i in 0..<oldCount where p.visibility[i] != 0 { v[remap(i)] = p.visibility[i] }
+            p.visibility = v
+        }
+        for u in units where u.oreCell >= 0 { u.oreCell = remap(u.oreCell) }
+        oreCells.removeAll(keepingCapacity: true)
+        for i in 0..<map.cellCount where map.oreMax[i] > 0 { oreCells.append(i) }
+        emit(.mapGrew)
+    }
+
     private func rebuildBuckets() {
-        for i in 0..<buckets.count { buckets[i].removeAll(keepingCapacity: true) }
+        for i in usedBuckets { buckets[i].removeAll(keepingCapacity: true) }
+        usedBuckets.removeAll(keepingCapacity: true)
         for i in 0..<auraCount.count { auraCount[i] = 0 }
         for u in units where u.alive {
             if u.def.aura > 0 && u.owner < auraCount.count { auraCount[u.owner] += 1 }
             let bx = clamp(Int(u.pos.x) / bucketSize, 0, bucketsW - 1)
             let by = clamp(Int(u.pos.y) / bucketSize, 0, bucketsW - 1)
-            buckets[by * bucketsW + bx].append(u)
+            let bi = by * bucketsW + bx
+            if buckets[bi].isEmpty { usedBuckets.append(bi) }
+            buckets[bi].append(u)
         }
     }
 

@@ -35,6 +35,7 @@ public final class FlowField {
 }
 
 public final class Pathing {
+    static let window = 72
     static let dirs8: [(Int, Int)] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
     let map: GameMap
     private var cache: [Int: FlowField] = [:]   // key = goal * 4 + moveClass
@@ -72,7 +73,7 @@ public final class Pathing {
     }
 
     private func compute(goal: Cell, _ mc: MoveClass) -> FlowField {
-        let n = map.width * map.height
+        let n = map.cellCount
         let f = FlowField(goal: map.idx(goal.x, goal.y), moveClass: mc, version: map.version, count: n)
         // 目标格不可走（建筑、岩石）时，以它周围一圈可走格为起点
         var seeds: [Int] = []
@@ -89,13 +90,18 @@ public final class Pathing {
         }
         var heap = MinHeap()
         for s in seeds { f.cost[s] = 0; heap.push(0, s) }
-        let w = map.width
+        // 大地图（无尽模式）只在目标周围一个窗口里算，窗口外的单位先直线靠近
+        let big = n > 140 * 140
+        let wx0 = goal.x - Pathing.window, wx1 = goal.x + Pathing.window
+        let wy0 = goal.y - Pathing.window, wy1 = goal.y + Pathing.window
         while let top = heap.pop() {
             let (c, i) = top
             if c > f.cost[i] { continue }
-            let x = i % w, y = i / w
+            let here = map.cellAt(i)
+            let x = here.x, y = here.y
             for (dx, dy) in Pathing.dirs8 {
                 let nx = x + dx, ny = y + dy
+                if big && (nx < wx0 || nx > wx1 || ny < wy0 || ny > wy1) { continue }
                 guard map.passable(nx, ny, mc) else { continue }
                 let diag = dx != 0 && dy != 0
                 if diag && (!map.passable(x + dx, y, mc) || !map.passable(x, y + dy, mc)) { continue }

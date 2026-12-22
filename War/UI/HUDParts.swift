@@ -263,19 +263,22 @@ struct MinimapView: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.4), lineWidth: 1))
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                let x = Double(v.location.x / W) * Double(session.world.map.width)
-                let y = (1 - Double(v.location.y / H)) * Double(session.world.map.height)
+                let mm = session.world.map
+                let x = mm.minX + Double(v.location.x / W) * Double(mm.width)
+                let y = mm.minY + (1 - Double(v.location.y / H)) * Double(mm.height)
                 session.jumpRequest = Vec2(x, y)
             })
         }
         .onAppear { terrain = MinimapView.render(session.world.map) }
         .onChange(of: ObjectIdentifier(session.world)) { _, _ in terrain = MinimapView.render(session.world.map) }
+        .onChange(of: m.extent) { _, _ in terrain = MinimapView.render(session.world.map) }
     }
 
     static func render(_ m: GameMap) -> UIImage {
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
         return UIGraphicsImageRenderer(size: CGSize(width: m.width, height: m.height), format: fmt).image { ctx in
-            for y in 0..<m.height { for x in 0..<m.width {
+            for yy in 0..<m.height { for xx in 0..<m.width {
+                let x = m.ox + xx, y = m.oy + yy
                 let i = m.idx(x, y)
                 let c: UIColor
                 if m.oreMax[i] > 0 { c = UIColor(red: 0.85, green: 0.7, blue: 0.3, alpha: 1) } else {
@@ -287,7 +290,7 @@ struct MinimapView: View {
                     }
                 }
                 c.setFill()
-                ctx.fill(CGRect(x: x, y: m.height - 1 - y, width: 1, height: 1))
+                ctx.fill(CGRect(x: xx, y: m.height - 1 - yy, width: 1, height: 1))
             } }
         }
     }

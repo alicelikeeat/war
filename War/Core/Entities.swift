@@ -149,6 +149,7 @@ public enum SimEventKind {
     case commanderDown(player: Int)
     case commanderBack(player: Int)
     case defeated(player: Int)
+    case mapGrew
 }
 
 public enum HighlightKind { case outnumberedWin, multiKill, firstBlood, buildingKill, commanderKill, harvesterKill }
