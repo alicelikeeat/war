@@ -44,7 +44,7 @@ struct BuildDock: View {
         if tab == 0 {
             ForEach(h.buildOptions) { o in
                 let active = h.buildKind == o.kind
-                DockItem(title: o.name, cost: o.cost, icon: icon(for: o.kind), image: DockArt.bank.buildingIcon(GameData.building(f, o.kind)), faction: f, enabled: o.enabled && (h.buildKind == nil || active),
+                DockItem(title: o.name, cost: o.cost, icon: icon(for: o.kind), image: DockArt.bank.buildingIcon(GameData.building(session.config.myFaction, o.kind)), faction: session.config.myFaction, enabled: o.enabled && (h.buildKind == nil || active),
                          progress: active ? h.buildProgress : 0, ready: active && h.buildReady, badge: 0, vertical: vertical,
                          color: session.config.myFaction.uiColor, affordable: h.money >= o.cost || active)
                     .onTapGesture { session.tapBuild(o.kind) }
@@ -53,7 +53,7 @@ struct BuildDock: View {
         } else {
             let opts = tab == 1 ? h.infantryOptions : h.vehicleOptions
             ForEach(opts) { o in
-                DockItem(title: o.name, cost: o.cost, icon: icon(for: o.role), image: DockArt.unitIcon(o.defId), faction: f, enabled: o.enabled, progress: o.progress, ready: false, badge: o.queued,
+                DockItem(title: o.name, cost: o.cost, icon: icon(for: o.role), image: DockArt.unitIcon(o.defId), faction: session.config.myFaction, enabled: o.enabled, progress: o.progress, ready: false, badge: o.queued,
                          vertical: vertical, color: session.config.myFaction.uiColor, affordable: h.money >= o.cost)
                     .onTapGesture { session.tapUnit(o.defId) }
                     .onLongPressGesture(minimumDuration: 0.45) { session.cancelUnit(o.defId) }
