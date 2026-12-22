@@ -3,26 +3,37 @@ import SwiftUI
 /// 世界地图模式的进度：虚构大陆 + 占领情况，存在本机。
 final class CampaignStore: ObservableObject {
     @Published var state: CampaignState?
-    private(set) var atlas: WorldAtlas?
+    @Published private(set) var atlas: WorldAtlas?
+    @Published private(set) var generating = false
     private static let key = "campaign.v1"
 
     init() {
         if let d = UserDefaults.standard.data(forKey: CampaignStore.key), let s = try? JSONDecoder().decode(CampaignState.self, from: d) {
-            atlas = WorldAtlas(seed: s.seed)
             state = s
+            DispatchQueue.global(qos: .utility).async {
+                let a = WorldAtlas(seed: s.seed)
+                DispatchQueue.main.async { if self.state?.seed == s.seed { self.atlas = a } }
+            }
         }
     }
 
     var hasSave: Bool { state != nil && !(state!.won || state!.lost) }
 
+    /// 新开战役：大陆在后台生成，好了再显示
     func newCampaign(faction: Faction, difficulty: Difficulty) {
         let seed = UInt64.random(in: 1...UInt64(Int32.max))
-        let a = WorldAtlas(seed: seed)
-        let home = a.countries.first { $0.faction == faction }?.id ?? 0
-        atlas = a
-        state = CampaignState(seed: seed, player: home, atlas: a, difficulty: difficulty)
-        state?.log.append(L("你成为\(a.countries[home].zh)的统帅。先从相邻的城市打起。", "You now lead \(a.countries[home].en). Start with a neighboring city."))
-        save()
+        generating = true
+        atlas = nil; state = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let a = WorldAtlas(seed: seed)
+            let home = a.countries.first { $0.faction == faction }?.id ?? 0
+            var st = CampaignState(seed: seed, player: home, atlas: a, difficulty: difficulty)
+            st.log.append(L("你成为\(a.countries[home].zh)的统帅。先从相邻的城市打起。", "You now lead \(a.countries[home].en). Start with a neighboring city."))
+            DispatchQueue.main.async {
+                self.atlas = a; self.state = st; self.generating = false
+                self.save()
+            }
+        }
     }
 
     func resolve(city: Int, won: Bool) {
@@ -90,8 +101,19 @@ struct WorldMapView: View {
                     }
                     if s.won || s.lost { EndBanner(won: s.won, onExit: onExit) }
                 }
-                .onAppear { if mapImage == nil { mapImage = WorldMapView.render(a, s) } }
-                .onChange(of: s.owner) { _, _ in mapImage = WorldMapView.render(a, s) }
+                .onAppear { if mapImage == nil { WorldMapView.renderAsync(a, s) { mapImage = $0 } } }
+                .onChange(of: s.owner) { _, _ in WorldMapView.renderAsync(a, s) { mapImage = $0 } }
+                .onChange(of: s.seed) { _, _ in mapImage = nil; WorldMapView.renderAsync(a, s) { mapImage = $0 } }
+            } else {
+                ZStack {
+                    Color(red: 0.05, green: 0.13, blue: 0.2).ignoresSafeArea()
+                    VStack(spacing: 12) {
+                        ProgressView().controlSize(.large)
+                        Text(L("正在生成大陆…", "Shaping the continent…")).font(.headline)
+                        Button(L("返回", "Back"), action: onExit).padding(.top, 8)
+                    }
+                    .foregroundStyle(.white)
+                }
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: selected)
@@ -140,37 +162,57 @@ struct WorldMapView: View {
         }
     }
 
-    /// 国家版图底图（420×280，开局和占领变化时重画一次）
-    static func render(_ a: WorldAtlas, _ s: CampaignState) -> UIImage {
-        let W = 420, H = 280
+    /// 国家版图底图（360×240，后台线程画，开局和占领变化时重画一次）
+    static func render(_ a: WorldAtlas, _ s: CampaignState) -> UIImage? {
+        let W = 360, H = 240
         let sx = WorldAtlas.widthKm / Double(W), sy = WorldAtlas.heightKm / Double(H)
+        var hgt = [Double](repeating: 0, count: W * H)
         var owner = [Int](repeating: -1, count: W * H)
-        for y in 0..<H { for x in 0..<W { owner[y * W + x] = a.countryAt((Double(x) + 0.5) * sx, (Double(y) + 0.5) * sy, owners: s.owner) } }
-        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
-        return UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: fmt).image { ctx in
-            let c = ctx.cgContext
-            for y in 0..<H {
-                for x in 0..<W {
-                    let o = owner[y * W + x]
-                    let col: UIColor
-                    if o < 0 {
-                        let h = a.height((Double(x) + 0.5) * sx, (Double(y) + 0.5) * sy)
-                        let shallow = h > 0.42
-                        col = shallow ? UIColor(red: 0.12, green: 0.32, blue: 0.42, alpha: 1) : UIColor(red: 0.06, green: 0.16, blue: 0.25, alpha: 1)
-                    } else {
-                        let rgb = countryRGB[o % countryRGB.count]
-                        let border = (x > 0 && owner[y * W + x - 1] != o) || (y > 0 && owner[(y - 1) * W + x] != o)
-                            || (x < W - 1 && owner[y * W + x + 1] != o) || (y < H - 1 && owner[(y + 1) * W + x] != o)
-                        let h = CGFloat(a.height((Double(x) + 0.5) * sx, (Double(y) + 0.5) * sy))
-                        let shade = 0.5 + min(0.25, (h - 0.5) * 0.6)
-                        let mine = o == s.player
-                        let k: CGFloat = border ? 0.25 : (mine ? shade + 0.12 : shade)
-                        col = UIColor(red: rgb.0 * k + 0.08, green: rgb.1 * k + 0.07, blue: rgb.2 * k + 0.05, alpha: 1)
-                    }
-                    c.setFillColor(col.cgColor)
-                    c.fill(CGRect(x: x, y: y, width: 1, height: 1))
+        let pts = a.cities.map { ($0.pos.x, $0.pos.y, s.owner[$0.id]) }
+        for y in 0..<H {
+            for x in 0..<W {
+                let px = (Double(x) + 0.5) * sx, py = (Double(y) + 0.5) * sy
+                let h = a.height(px, py)
+                hgt[y * W + x] = h
+                guard h > 0.5 else { continue }
+                var best = -1, bd = Double.infinity
+                for (cx, cy, o) in pts {
+                    let d = (cx - px) * (cx - px) + (cy - py) * (cy - py)
+                    if d < bd { bd = d; best = o }
                 }
+                owner[y * W + x] = best
             }
+        }
+        var buf = [UInt8](repeating: 255, count: W * H * 4)
+        for y in 0..<H {
+            for x in 0..<W {
+                let i = y * W + x
+                let o = owner[i]
+                var r: CGFloat, g: CGFloat, b: CGFloat
+                if o < 0 {
+                    if hgt[i] > 0.42 { r = 0.12; g = 0.32; b = 0.42 } else { r = 0.06; g = 0.16; b = 0.25 }
+                } else {
+                    let rgb = countryRGB[o % countryRGB.count]
+                    let border = (x > 0 && owner[i - 1] != o) || (y > 0 && owner[i - W] != o) || (x < W - 1 && owner[i + 1] != o) || (y < H - 1 && owner[i + W] != o)
+                    let shade = 0.5 + min(0.25, CGFloat(hgt[i] - 0.5) * 0.6)
+                    let k: CGFloat = border ? 0.25 : (o == s.player ? shade + 0.12 : shade)
+                    r = rgb.0 * k + 0.08; g = rgb.1 * k + 0.07; b = rgb.2 * k + 0.05
+                }
+                buf[i * 4] = UInt8(min(255, r * 255)); buf[i * 4 + 1] = UInt8(min(255, g * 255)); buf[i * 4 + 2] = UInt8(min(255, b * 255))
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(buf) as CFData),
+              let cg = CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W * 4, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    /// 在后台画底图，画好再换上，不卡界面
+    static func renderAsync(_ a: WorldAtlas, _ s: CampaignState, done: @escaping (UIImage?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let img = render(a, s)
+            DispatchQueue.main.async { done(img) }
         }
     }
 }
