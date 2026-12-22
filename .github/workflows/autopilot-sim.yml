@@ -1,0 +1,52 @@
+name: AI 托管胜率模拟
+
+# 无界面批量对战：全托管对各档 AI 的胜率 + 阵营平衡。低于门槛（对老练 < 60%、对普通 < 80%）时标红，不发版。
+on:
+  push:
+    paths:
+      - "War/Core/**"
+      - "scripts/sim/**"
+      - ".github/workflows/autopilot-sim.yml"
+  workflow_dispatch:
+    inputs:
+      games:
+        description: "每组局数（阵营 × 阵营 × 难度）"
+        default: "6"
+      quick:
+        description: "只跑对老练（快速检查）"
+        default: "false"
+
+jobs:
+  sim:
+    runs-on: ubuntu-latest
+    container: swift:6.0-jammy
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build simulator
+        run: |
+          swiftc -O -swift-version 5 -o autopilot-sim War/Core/*.swift scripts/sim/main.swift 2>&1 | tee build.log
+          grep -E "error:" build.log | head -30 | while read -r l; do echo "::error title=build::$l"; done
+          test -x autopilot-sim
+      - name: Run
+        run: |
+          nproc
+          ARGS="${{ inputs.games || '6' }}"
+          if [ "${{ inputs.quick }}" = "true" ]; then ARGS="$ARGS quick"; fi
+          set +e
+          ./autopilot-sim $ARGS 2>&1 | tee sim.txt
+          CODE=${PIPESTATUS[0]}
+          cat autopilot-summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          grep "^==" sim.txt | while read -r l; do echo "::notice title=sim::$l"; done
+          exit $CODE
+        shell: bash
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autopilot-sim
+          path: |
+            sim.txt
+            autopilot-results.csv
+            autopilot-summary.md
+            build.log

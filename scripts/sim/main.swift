@@ -1,0 +1,91 @@
+import Foundation
+import Dispatch
+
+// 无界面批量对战：验证"全托管"对各档 AI 的胜率，顺便看阵营平衡。
+// 用法：autopilot-sim [每组局数=6] [quick]
+// 门槛（见设计方案 6.2）：全托管对老练 ≥ 60%，对普通 ≥ 80%；每个托管阵营对老练也要 ≥ 60%。
+
+let args = CommandLine.arguments
+let perCell = args.count > 1 ? Int(args[1]) ?? 6 : 6
+let quick = args.contains("quick")
+
+struct Job { let mine: Faction; let theirs: Faction; let diff: Difficulty; let autopilot: Bool; let seed: UInt64 }
+struct Result { let job: Job; let win: Bool; let draw: Bool; let time: Double; let timeout: Bool; let wall: Double }
+
+var jobs: [Job] = []
+let diffs: [Difficulty] = quick ? [.veteran] : [.normal, .veteran, .brutal]
+var seed: UInt64 = 1000
+for d in diffs {
+    for a in Faction.allCases { for b in Faction.allCases { for _ in 0..<perCell {
+        seed += 1
+        jobs.append(Job(mine: a, theirs: b, diff: d, autopilot: true, seed: seed))
+    } } }
+}
+// 对照组：同档 AI 互打（应接近 50%），看阵营平衡
+for a in Faction.allCases { for b in Faction.allCases { for _ in 0..<max(2, perCell / 2) {
+    seed += 1
+    jobs.append(Job(mine: a, theirs: b, diff: .veteran, autopilot: false, seed: seed))
+} } }
+
+var results = [Result?](repeating: nil, count: jobs.count)
+let lock = NSLock()
+let started = Date()
+
+DispatchQueue.concurrentPerform(iterations: jobs.count) { i in
+    let j = jobs[i]
+    let t0 = Date()
+    // 交替座位，消除先后手偏差
+    let me = Int(j.seed % 2)
+    let other = 1 - me
+    var factions: [Faction] = [.bastion, .bastion]
+    factions[me] = j.mine; factions[other] = j.theirs
+    var setup = MatchSetup(seed: j.seed, factions: factions)
+    setup.maxTime = 30 * 60
+    let m = Match(setup: setup, humanId: nil, difficulties: [me: .veteran, other: j.diff])
+    if j.autopilot { m.setAutopilot(.full, for: me) }
+    let winner = m.runToEnd()
+    let r = Result(job: j, win: winner == me, draw: winner == nil, time: m.world.time, timeout: m.world.time >= setup.maxTime - 1, wall: Date().timeIntervalSince(t0))
+    lock.lock(); results[i] = r; lock.unlock()
+}
+
+let all = results.compactMap { $0 }
+func rate(_ rs: [Result]) -> Double { rs.isEmpty ? 0 : Double(rs.filter { $0.win }.count) / Double(rs.count) }
+func pct(_ x: Double) -> String { String(format: "%.0f%%", x * 100) }
+
+var csv = "mine,theirs,difficulty,autopilot,seed,win,timeout,game_seconds,wall_seconds\n"
+for r in all {
+    csv += "\(r.job.mine.en),\(r.job.theirs.en),\(r.job.diff.en),\(r.job.autopilot),\(r.job.seed),\(r.win ? 1 : 0),\(r.timeout ? 1 : 0),\(Int(r.time)),\(String(format: "%.2f", r.wall))\n"
+}
+try? csv.write(toFile: "autopilot-results.csv", atomically: true, encoding: .utf8)
+
+var md = "## 全托管胜率（每组 \(perCell) 局）\n\n| 对手 | 胜率 | 局数 | 平均时长 | 超时 |\n|---|---|---|---|---|\n"
+var failed: [String] = []
+for d in diffs {
+    let rs = all.filter { $0.job.autopilot && $0.job.diff == d }
+    let avg = rs.isEmpty ? 0 : rs.reduce(0) { $0 + $1.time } / Double(rs.count)
+    md += "| \(d.zh) | \(pct(rate(rs))) | \(rs.count) | \(Int(avg / 60)) 分 \(Int(avg) % 60) 秒 | \(rs.filter { $0.timeout }.count) |\n"
+    print("== 全托管 vs \(d.zh): \(pct(rate(rs))) (\(rs.count) 局, 平均 \(Int(avg)) 秒, 超时 \(rs.filter { $0.timeout }.count))")
+    if d == .veteran && rate(rs) < 0.60 { failed.append("对老练 \(pct(rate(rs))) < 60%") }
+    if d == .normal && rate(rs) < 0.80 { failed.append("对普通 \(pct(rate(rs))) < 80%") }
+}
+md += "\n### 按托管阵营（对老练）\n\n| 阵营 | 胜率 |\n|---|---|\n"
+for f in Faction.allCases {
+    let rs = all.filter { $0.job.autopilot && $0.job.diff == .veteran && $0.job.mine == f }
+    md += "| \(f.zh) | \(pct(rate(rs))) |\n"
+    print("== 托管阵营 \(f.zh) vs 老练: \(pct(rate(rs)))")
+    if rate(rs) < 0.60 { failed.append("\(f.zh) 对老练 \(pct(rate(rs))) < 60%") }
+}
+md += "\n### 阵营平衡（老练 AI 互打，应接近 50%）\n\n| 阵营 | 胜率 |\n|---|---|\n"
+for f in Faction.allCases {
+    let rs = all.filter { !$0.job.autopilot && $0.job.mine == f && $0.job.theirs != f }
+    md += "| \(f.zh) | \(pct(rate(rs))) |\n"
+    print("== 平衡 \(f.zh): \(pct(rate(rs))) (\(rs.count) 局)")
+}
+let wall = Date().timeIntervalSince(started)
+let perGame = all.isEmpty ? 0 : all.reduce(0) { $0 + $1.wall } / Double(all.count)
+md += "\n共 \(all.count) 局，用时 \(Int(wall)) 秒（单局平均 \(String(format: "%.1f", perGame)) 秒）。\n"
+print("== 共 \(all.count) 局，用时 \(Int(wall)) 秒，单局平均 \(String(format: "%.1f", perGame)) 秒")
+if failed.isEmpty { md += "\n**门槛：全部通过**\n"; print("== 门槛：全部通过") }
+else { md += "\n**门槛未通过：** " + failed.joined(separator: "；") + "\n"; print("== 门槛未通过：" + failed.joined(separator: "；")) }
+try? md.write(toFile: "autopilot-summary.md", atomically: true, encoding: .utf8)
+exit(failed.isEmpty ? 0 : 1)

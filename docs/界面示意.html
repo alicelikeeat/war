@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>辉砂战线 · 界面示意</title>
+<meta name="claude:search" content="横屏即时战略手游的界面效果图，展示指挥模式、接管操控模式和指挥官卡片。深色背景配 Liquid Glass 风格的玻璃面板，类似手机 RTS 游戏的 HUD 原型。">
+<style>
+  :root { --glass: rgba(255,255,255,.14); --edge: rgba(255,255,255,.35); --sand:#ffd36b; --tide:#5fd6ff; --echo:#c69bff; --bastion:#ff9a4d; }
+  * { box-sizing: border-box; }
+  .fit { width:100%; overflow:hidden; } body { margin:0; background:#0b0d12; color:#f2f4f8; font-family:-apple-system, "PingFang SC", "Helvetica Neue", sans-serif; padding:16px; }
+  h1 { font-size:20px; margin:0 0 4px; } p.sub { margin:0 0 20px; color:#9aa3b2; font-size:13px; }
+  h2 { font-size:15px; margin:28px 0 10px; color:#cfd6e2; }
+  .phone { position:relative; width:860px; height:396px; flex:none; transform-origin:0 0; border-radius:46px; padding:12px; background:#1b1e25; box-shadow:0 0 0 2px #333a46, 0 30px 60px rgba(0,0,0,.6); }
+  .screen { position:relative; width:100%; height:100%; border-radius:36px; overflow:hidden;
+    background:
+      radial-gradient(ellipse 30% 22% at 70% 30%, rgba(255,211,107,.55), transparent 70%),
+      radial-gradient(ellipse 18% 14% at 22% 72%, rgba(255,211,107,.45), transparent 70%),
+      radial-gradient(ellipse 60% 50% at 95% 95%, #1d4d6b 0 40%, transparent 41%),
+      repeating-linear-gradient(35deg, rgba(0,0,0,.05) 0 18px, transparent 18px 36px),
+      linear-gradient(160deg, #a8875a, #7d6440 60%, #5d4b33); }
+  .island { position:absolute; left:10px; top:50%; transform:translateY(-50%); width:30px; height:120px; border-radius:16px; background:#000; }
+  .fog { position:absolute; inset:0; background: radial-gradient(ellipse 55% 70% at 35% 55%, transparent 55%, rgba(5,8,14,.82) 80%); pointer-events:none; }
+  .glass { background:var(--glass); border:1px solid var(--edge); backdrop-filter: blur(14px) saturate(160%); -webkit-backdrop-filter: blur(14px) saturate(160%); box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 8px 24px rgba(0,0,0,.25); }
+  .res { position:absolute; left:52px; top:14px; display:flex; gap:10px; align-items:center; padding:7px 14px; border-radius:20px; font-size:13px; font-weight:600; }
+  .res .sand { color:var(--sand); }
+  .power { width:70px; height:10px; border-radius:6px; background:rgba(0,0,0,.35); overflow:hidden; }
+  .power i { display:block; height:100%; width:72%; background:linear-gradient(90deg,#7cf29a,#39d0a0); border-radius:6px; }
+  .hero { position:absolute; left:52px; top:56px; width:62px; height:62px; border-radius:50%; display:grid; place-items:center; font-size:12px; }
+  .hero::before { content:""; position:absolute; inset:-5px; border-radius:50%; background: conic-gradient(var(--bastion) 0 78%, rgba(255,255,255,.15) 78% 100%); -webkit-mask: radial-gradient(circle, transparent 33px, #000 34px); mask: radial-gradient(circle, transparent 33px, #000 34px); }
+  .hero b { font-size:22px; }
+  .hero small { position:absolute; bottom:-18px; white-space:nowrap; color:#fff; font-size:11px; text-shadow:0 1px 2px #000; }
+  .danmaku { position:absolute; top:16px; left:42%; display:flex; flex-direction:column; gap:6px; }
+  .danmaku span { padding:4px 10px; border-radius:12px; font-size:11px; }
+  .groups { position:absolute; left:52px; top:44%; display:flex; flex-direction:column; gap:8px; }
+  .groups span { width:34px; height:34px; border-radius:50%; display:grid; place-items:center; font-size:13px; font-weight:700; }
+  .groups span.on { box-shadow: 0 0 0 2px var(--sand), inset 0 1px 0 rgba(255,255,255,.45); }
+  .mini { position:absolute; left:52px; bottom:14px; width:96px; height:96px; border-radius:50%; overflow:hidden; }
+  .mini::after { content:""; position:absolute; inset:0; background: conic-gradient(from 40deg, rgba(95,214,255,.0), rgba(95,214,255,.35) 10%, transparent 12%); }
+  .mini i { position:absolute; width:6px; height:6px; border-radius:50%; }
+  .dock { position:absolute; right:14px; top:14px; bottom:14px; width:96px; border-radius:26px; padding:8px; display:flex; flex-direction:column; gap:7px; }
+  .tabs { display:flex; justify-content:space-between; font-size:10px; color:#d9dee7; padding:2px 2px 4px; }
+  .tabs b { color:var(--sand); }
+  .item { position:relative; height:52px; border-radius:16px; background:rgba(255,255,255,.12); font-size:11px; display:flex; align-items:flex-end; padding:6px 8px; overflow:hidden; }
+  .item em { position:absolute; top:6px; left:8px; font-style:normal; font-size:18px; }
+  .item .fill { position:absolute; left:0; bottom:0; width:100%; background:linear-gradient(0deg, rgba(255,211,107,.45), transparent); }
+  .sel { position:absolute; left:50%; transform:translateX(-50%); bottom:14px; padding:8px 14px; border-radius:22px; display:flex; gap:10px; align-items:center; font-size:12px; }
+  .sel .dot { width:22px; height:22px; border-radius:50%; background:rgba(255,154,77,.5); border:1px solid rgba(255,255,255,.5); }
+  .orb { position:absolute; right:124px; bottom:16px; width:64px; height:64px; border-radius:50%; display:grid; place-items:center; font-size:11px; }
+  .petal { position:absolute; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; font-size:10px; }
+  .unit { position:absolute; width:16px; height:16px; border-radius:4px; background:var(--bastion); box-shadow:0 0 0 2px rgba(255,255,255,.9); }
+  .enemy { position:absolute; width:16px; height:16px; border-radius:4px; background:var(--tide); }
+  .path { position:absolute; left:34%; top:58%; width:220px; height:80px; border-top:3px dashed rgba(255,255,255,.7); border-radius:50% 50% 0 0; transform:rotate(-14deg); }
+  .bldg { position:absolute; border-radius:6px; background:#6b5a46; box-shadow: 0 6px 0 #4a3e30, inset 0 0 0 2px rgba(255,154,77,.7); }
+  .edge-alert { position:absolute; top:0; bottom:0; right:0; width:6px; background:linear-gradient(180deg, transparent, rgba(255,70,70,.9), transparent); filter: blur(2px); }
+  /* takeover */
+  .screen.close { background:
+      radial-gradient(ellipse 40% 30% at 70% 35%, rgba(255,211,107,.6), transparent 70%),
+      repeating-linear-gradient(20deg, rgba(0,0,0,.06) 0 26px, transparent 26px 52px),
+      linear-gradient(170deg, #b8955f, #866a44 60%, #5d4b33); }
+  .bighero { position:absolute; left:44%; top:38%; width:70px; height:110px; border-radius:30px 30px 14px 14px; background:linear-gradient(#ff9a4d, #c96a28); box-shadow: 0 0 0 3px rgba(255,255,255,.85); }
+  .bighero::after { content:"🔨"; position:absolute; right:-34px; top:-10px; font-size:44px; }
+  .stick { position:absolute; left:60px; bottom:24px; width:120px; height:120px; border-radius:50%; }
+  .stick i { position:absolute; left:38px; top:38px; width:44px; height:44px; border-radius:50%; background:rgba(255,255,255,.55); }
+  .skills { position:absolute; right:30px; bottom:22px; width:200px; height:150px; }
+  .sk { position:absolute; width:52px; height:52px; border-radius:50%; display:grid; place-items:center; font-size:11px; text-align:center; }
+  .ult { width:78px; height:78px; right:0; bottom:0; box-shadow: 0 0 0 3px var(--sand), 0 0 24px rgba(255,211,107,.6); font-weight:700; }
+  .thin { position:absolute; left:52px; right:52px; top:12px; height:4px; border-radius:2px; background:rgba(255,255,255,.35); }
+  .cards { display:flex; gap:14px; flex-wrap:wrap; }
+  .card { width:200px; border-radius:22px; padding:14px; background:linear-gradient(160deg, rgba(255,255,255,.12), rgba(255,255,255,.04)); border:1px solid rgba(255,255,255,.2); }
+  .card .avatar { height:110px; border-radius:16px; display:grid; place-items:center; font-size:42px; margin-bottom:10px; }
+  .card h3 { margin:0; font-size:15px; } .card .arch { font-size:11px; color:#9aa3b2; margin:3px 0 8px; } .card p { margin:0; font-size:12px; color:#d6dce6; line-height:1.5; }
+  .note { font-size:12px; color:#8b94a3; margin-top:10px; }
+</style>
+</head>
+<body>
+  <h1>辉砂战线 · 界面示意（构思稿）</h1>
+  <p class="sub">横屏 · Liquid Glass HUD · 只示意布局和气质，不是最终美术。真实玻璃（实时折射）只用在资源胶囊、建造坞、指令球三处，其余为画出来的玻璃。</p>
+
+  <h2>① 指挥模式：采砂、建造、画路径行军</h2>
+  <div class="phone"><div class="screen">
+    <div class="island"></div>
+    <div class="bldg" style="left:18%;top:62%;width:70px;height:46px"></div>
+    <div class="bldg" style="left:27%;top:74%;width:46px;height:34px"></div>
+    <div class="bldg" style="left:14%;top:44%;width:40px;height:30px"></div>
+    <div class="unit" style="left:36%;top:60%"></div><div class="unit" style="left:39%;top:63%"></div><div class="unit" style="left:37%;top:66%"></div><div class="unit" style="left:41%;top:59%"></div>
+    <div class="path"></div>
+    <div class="enemy" style="left:66%;top:28%"></div><div class="enemy" style="left:69%;top:31%"></div>
+    <div class="fog"></div>
+    <div class="edge-alert"></div>
+
+    <div class="res glass"><span class="sand">◆ 4,850</span><span>⚡</span><div class="power"><i></i></div><span style="color:#9fe7c0">+120/分</span></div>
+    <div class="hero glass"><b>朵</b><small>热度 78%</small></div>
+    <div class="danmaku"><span class="glass">这包抄绝了</span><span class="glass" style="margin-left:40px">朵朵冲啊！</span></div>
+    <div class="groups"><span class="glass on">1</span><span class="glass">2</span><span class="glass">3</span><span class="glass">4</span><span class="glass">5</span></div>
+    <div class="mini glass"><i style="left:30%;top:60%;background:var(--bastion)"></i><i style="left:66%;top:28%;background:var(--tide)"></i><i style="left:48%;top:44%;background:var(--sand)"></i></div>
+
+    <div class="sel glass"><span class="dot"></span><span>犀甲车 ×4</span><span style="color:#9aa3b2">|</span><span>攻击移动</span><span>驻守</span><span>散开</span></div>
+    <div class="orb glass">指令</div>
+    <div class="dock glass">
+      <div class="tabs"><b>建筑</b><span>防御</span><span>步兵</span><span>载具</span></div>
+      <div class="item"><em>⚡</em>电厂</div>
+      <div class="item"><em>🏭</em>车厂<div class="fill" style="height:60%"></div></div>
+      <div class="item"><em>🛡</em>穹盾<div class="fill" style="height:25%"></div></div>
+      <div class="item"><em>📡</em>雷达</div>
+      <div class="item" style="opacity:.45"><em>🔩</em>天钉</div>
+    </div>
+  </div></div>
+  <p class="note">左上：资源胶囊（电力液柱）+ 指挥官头像（外圈是热度环）。上沿：玻璃弹幕气泡。左侧：编组钮、小地图透镜。底部：选择卡。右侧：建造坞，生产进度是图标里升起的光。右边缘红色流光 = 那个方向在遇袭。</p>
+
+  <h2>② 接管模式：双击指挥官，亲自上阵</h2>
+  <div class="phone"><div class="screen close">
+    <div class="island"></div>
+    <div class="thin"></div>
+    <div class="enemy" style="left:66%;top:30%;width:30px;height:30px"></div><div class="enemy" style="left:72%;top:44%;width:30px;height:30px"></div>
+    <div class="unit" style="left:30%;top:52%;width:24px;height:24px"></div><div class="unit" style="left:26%;top:60%;width:24px;height:24px"></div>
+    <div class="bighero"></div>
+    <div class="hero glass" style="top:24px"><b>朵</b><small>接管中 · 双击退出</small></div>
+    <div class="stick glass"><i></i></div>
+    <div class="skills">
+      <div class="sk glass" style="right:96px;bottom:4px">打桩</div>
+      <div class="sk glass" style="right:84px;bottom:66px">冲锤</div>
+      <div class="sk glass" style="right:22px;bottom:96px">筑墙</div>
+      <div class="sk glass ult">开工啦</div>
+    </div>
+  </div></div>
+  <p class="note">其余 HUD 收缩成上沿一条细线；大军按最后指令行动或交给 AI 托管。大招消耗热度。</p>
+
+  <h2>③ 指挥官卡片（流行原型的原创角色，示例 4 位）</h2>
+  <div class="cards">
+    <div class="card"><div class="avatar" style="background:rgba(255,154,77,.25)">🔨</div><h3>朵朵·铁桉</h3><div class="arch">反差萌 · 小个子扛巨锤 · 棱堡同盟</div><p>一锤立起一圈临时城墙。大招"开工啦"：区域内建造维修 ×3。</p></div>
+    <div class="card"><div class="avatar" style="background:rgba(95,214,255,.22)">🎤</div><h3>汐音</h3><div class="arch">元气偶像 · 潮汐公社</div><p>冲浪板舞台上开演唱会，范围内热度获取 ×2，大招全军攻速提升。</p></div>
+    <div class="card"><div class="avatar" style="background:rgba(95,214,255,.22)">🛟</div><h3>鲁小满</h3><div class="arch">摸鱼天才 · 潮汐公社</div><p>越久不管他，"灵感"攒得越多，满了白送一座建筑。忙人首选。</p></div>
+    <div class="card"><div class="avatar" style="background:rgba(198,155,255,.22)">♟️</div><h3>零</h3><div class="arch">腹黑少年军师 · 回声集团</div><p>"预判"：地图上显示敌军 10 秒后的行进方向箭头。</p></div>
+  </div>
+<script>
+{ const ph=[...document.querySelectorAll('.phone')];
+  ph.forEach(p=>{const w=document.createElement('div');w.className='fit';p.before(w);w.append(p);});
+  const fit=()=>ph.forEach(p=>{const w=p.parentElement;const k=Math.min(1,w.clientWidth/864);p.style.transform='scale('+k+')';w.style.height=(400*k)+'px';});
+  const ro=new ResizeObserver(fit); ph.forEach(p=>ro.observe(p.parentElement)); fit(); }
+</script>
+</body>
+</html>
