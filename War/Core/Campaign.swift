@@ -243,6 +243,8 @@ public struct CampaignState: Codable, Equatable {
     private mutating func enemyTurn(atlas: WorldAtlas, justTaken: Int, isZh: Bool) {
         var rng = RNG(seed: seed ^ UInt64(turn * 31337))
         for (city, left) in threats {
+            // 首都不会因为没人去守就直接丢：要打输守城战才算
+            if left <= 1 && atlas.cities[city].capital { threats[city] = 1; continue }
             if left <= 1 {
                 if let e = enemyNeighbor(of: city, atlas) {
                     owner[city] = e

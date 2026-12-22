@@ -169,6 +169,16 @@ for d in diffs {
     if d == .veteran && rate(rs) < 0.60 { failed.append("对老练 \(pct(rate(rs))) < 60%") }
     if d == .normal && rate(rs) < 0.80 { failed.append("对普通 \(pct(rate(rs))) < 80%") }
 }
+if mapMode == "city" {
+    for t in CityTerrain.allCases {
+        let rs = all.filter { $0.job.autopilot && $0.job.diff == .veteran && CityTerrain.allCases[Int($0.job.seed % UInt64(CityTerrain.allCases.count))] == t }
+        print("== 城市地形 \(t.zh) vs 老练: \(pct(rate(rs))) (\(rs.count) 局)")
+    }
+    for sz in [64, 72, 80] {
+        let rs = all.filter { $0.job.autopilot && $0.job.diff == .veteran && [64, 72, 80][Int($0.job.seed / 7 % 3)] == sz }
+        print("== 城市地图 \(sz) 格 vs 老练: \(pct(rate(rs))) (\(rs.count) 局)")
+    }
+}
 md += "\n### 按托管阵营（对老练）\n\n| 阵营 | 胜率 |\n|---|---|\n"
 for f in Faction.allCases {
     let rs = all.filter { $0.job.autopilot && $0.job.diff == .veteran && $0.job.mine == f }
