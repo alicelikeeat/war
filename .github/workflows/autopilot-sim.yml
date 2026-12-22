@@ -15,6 +15,9 @@ on:
       quick:
         description: "只跑对老练（快速检查）"
         default: "false"
+      variant:
+        description: "试验参数（逗号分隔，例如 nofocus,noretreat）"
+        default: ""
       trace:
         description: "只跑一局并打印每分钟状态（例如 0 1 7：托管阵营 对手阵营 种子）"
         default: ""
@@ -32,6 +35,8 @@ jobs:
           grep -E "error:" build.log | head -30 | while read -r l; do echo "::error title=build::$l"; done
           test -x autopilot-sim
       - name: Run
+        env:
+          AI_VARIANT: ${{ inputs.variant }}
         run: |
           nproc
           # 推送时快速跑（只对老练）；手动触发可以跑全部难度

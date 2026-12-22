@@ -54,6 +54,23 @@ if args.count > 1 && args[1] == "trace" {
     exit(0)
 }
 
+// 试验用：AI_VARIANT=nofocus,noretreat,... 临时改最强档参数做对照
+for v in (ProcessInfo.processInfo.environment["AI_VARIANT"] ?? "").split(separator: ",") {
+    switch v {
+    case "nofocus": AIProfile.best.focusFire = false
+    case "noretreat": AIProfile.best.retreat = false
+    case "ratio1": AIProfile.best.attackRatio = 1.0
+    case "ratio13": AIProfile.best.attackRatio = 1.3
+    case "turrets2": AIProfile.best.maxTurrets = 2
+    case "harv2": AIProfile.best.harvestersPerRefinery = 2
+    case "noextra": AIProfile.best.extraProducers = false
+    case "attack3500": AIProfile.best.attackValue = 3500
+    case "attack6000": AIProfile.best.attackValue = 6000
+    default: break
+    }
+    print("== 试验参数 \(v)")
+}
+
 var jobs: [Job] = []
 let diffs: [Difficulty] = quick ? [.veteran] : [.normal, .veteran, .brutal]
 var seed: UInt64 = 1000

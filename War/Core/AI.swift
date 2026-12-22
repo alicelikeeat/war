@@ -40,7 +40,7 @@ public struct AIProfile {
     }
 
     /// 最强决策档：残酷 AI 和玩家的全托管都用它。
-    public static let best = AIProfile(strategicInterval: 1, tacticalInterval: 0.6, harvestersPerRefinery: 3, maxRefineries: 3, attackValue: 4500, attackRatio: 1.15,
+    public static var best = AIProfile(strategicInterval: 1, tacticalInterval: 0.6, harvestersPerRefinery: 3, maxRefineries: 3, attackValue: 4500, attackRatio: 1.15,
                                        buildDelay: 0, maxTurrets: 3, skipProduction: 0, retreat: true, counter: true, expand: true,
                                        protectCommander: true, skillQuality: 1.0, focusFire: true, extraProducers: true, econDiscipline: 1.0)
 }
