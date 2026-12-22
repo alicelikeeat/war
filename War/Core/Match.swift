@@ -16,6 +16,7 @@ public final class Match {
         self.humanId = humanId
         for (pid, d) in difficulties where pid != humanId {
             controllers[pid] = AIController(playerId: pid, profile: .of(d), seed: setup.seed)
+            world.player(pid).readsDecoys = d == .brutal
         }
     }
 
@@ -26,12 +27,14 @@ public final class Match {
             world.player(pid).autopilot = level
             if level == .off { autopilotController = nil; return }
             if autopilotController == nil { autopilotController = AIController(playerId: pid, profile: .best, seed: world.setup.seed ^ 0x51) }
+            world.player(pid).readsDecoys = level == .full || level == .defense
             autopilotController?.configure(for: level)
         } else {
             let c = AIController(playerId: pid, profile: .best, seed: world.setup.seed ^ 0x77)
             c.configure(for: level)
             controllers[pid] = c
             world.player(pid).autopilot = level
+            world.player(pid).readsDecoys = true
         }
     }
 

@@ -119,6 +119,7 @@ public final class Player {
     public var commanderId = -1
     public var commanderRespawnAt = -1.0
     public var autopilot: AutopilotLevel = .off
+    public var readsDecoys = false
     // 统计
     public var kills = 0
     public var losses = 0

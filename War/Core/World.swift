@@ -80,7 +80,7 @@ public final class World {
         if time < players[p].revealUntil { return true }
         if !isVisible(u.pos, to: p) { return false }
         if u.def.burrows && burrowed(u) { return false }
-        if u.def.stealth && time > u.revealedUntil && time - u.lastFireTime > 1.5 { return false }
+        if u.def.stealth && time > u.revealedUntil && time - u.lastFireTime > 2.5 { return false }
         return true
     }
 
@@ -545,7 +545,7 @@ public final class World {
         emit(.shot(from: u.pos, to: pos, faction: u.def.faction, splash: w.splash, role: u.def.role))
         hit(w, mult: mult, attacker: u, attackerOwner: u.owner, targetId: targetId, at: pos)
         // 镜像兵：开火时生成全息分身
-        if u.def.decoys && u.decoyCount < 2 && rng.chance(0.3) {
+        if u.def.decoys && u.decoyCount < 2 && rng.chance(0.2) {
             let off = Vec2(rng.range(-0.8, 0.8), rng.range(-0.8, 0.8))
             let dDef = GameData.unit(u.def.faction, .decoy)
             let p = u.pos + off
@@ -651,7 +651,8 @@ public final class World {
             }
             // 克制目标优先，残血优先
             let eff = w.vs[t.def.armor.rawValue]
-            let score = d - eff * 2 + (t.hp / t.maxHp) * 1.0 + (t.def.role == .decoy ? 0 : 0)
+            // 最强档 AI 看得出全息分身（分身走路时不开火），优先打真身
+            let score = d - eff * 2 + (t.hp / t.maxHp) * 1.0 + (t.def.role == .decoy && players[u.owner].readsDecoys ? 4 : 0)
             if score < bestScore { bestScore = score; best = t.id }
         }
         if best >= 0 { return best }
