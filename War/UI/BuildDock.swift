@@ -130,7 +130,7 @@ private struct DockItem: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .top) {
                     if let img = image {
-                        Image(uiImage: img).resizable().scaledToFit().frame(height: vertical ? 22 : 26)
+                        Image(uiImage: img).resizable().scaledToFit().frame(height: vertical ? 20 : 22)
                             .shadow(color: .black.opacity(0.35), radius: 1.5, y: 1)
                     } else {
                         Image(systemName: icon).font(.system(size: 14, weight: .bold))

@@ -72,6 +72,9 @@ jobs:
           xcrun simctl terminate "$UDID" com.alicelikeeat.war
           xcrun simctl launch "$UDID" com.alicelikeeat.war -autostart -endless; sleep 150
           xcrun simctl io "$UDID" screenshot shots/8-endless-portrait.png
+          xcrun simctl terminate "$UDID" com.alicelikeeat.war
+          xcrun simctl launch "$UDID" com.alicelikeeat.war -autostart -fxdemo; sleep 45
+          xcrun simctl io "$UDID" screenshot shots/9-fx-portrait.png
           ls -la shots
           # 崩溃日志
           ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i war || true

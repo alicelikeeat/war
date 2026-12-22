@@ -214,6 +214,7 @@ final class GameScene: SKScene {
         updateChunks()
         syncUnits()
         syncBuildings()
+        if GameScene.fxDemo { demoEffects(dt) }
         spawnEffects()
         tickEffects(dt)
         tickMarkers()
@@ -433,6 +434,30 @@ final class GameScene: SKScene {
                 }
             default: break
             }
+        }
+    }
+
+    // MARK: 截图用的特效演示（只在 CI 带 -fxdemo 启动时打开，不碰模拟）
+
+    static let fxDemo = ProcessInfo.processInfo.arguments.contains("-fxdemo")
+    private var demoTimer: Double = 0
+    private var demoTick = 0
+
+    private func demoEffects(_ dt: Double) {
+        demoTimer += dt
+        guard demoTimer >= 0.12 else { return }
+        demoTimer = 0
+        demoTick += 1
+        let c = worldPoint(cam.position)
+        let t = Double(demoTick)
+        let f = Faction(rawValue: (demoTick / 3) % 5) ?? .bastion
+        let a = Vec2(c.x - 4 + sin(t * 1.7) * 2, c.y - 3 + cos(t * 1.3) * 2)
+        let b = Vec2(c.x + 3 + sin(t * 0.9) * 2.5, c.y + 2 + cos(t * 2.1) * 2)
+        let roles: [UnitRole] = [.infantry, .tank, .artillery, .antiArmor]
+        let role = roles[demoTick % roles.count]
+        session.pendingEffects.append(SimEvent(time: 0, kind: .shot(from: a, to: b, faction: f, splash: role == .artillery ? 1.5 : 0, role: role)))
+        if demoTick % 9 == 0 {
+            session.pendingEffects.append(SimEvent(time: 0, kind: .death(pos: Vec2(c.x + sin(t) * 4, c.y + cos(t) * 3), building: demoTick % 27 == 0, size: 2, faction: f)))
         }
     }
 

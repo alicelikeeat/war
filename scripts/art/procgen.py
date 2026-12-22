@@ -289,12 +289,19 @@ def pattern_ui(f, n=256):
 # ---------------------------------------------------------------- HUD 图标
 
 def icon_ore(size):
+    """辉砂：一颗切面分明的金色晶体，旁边一颗小的。"""
     p = Pad(size)
-    gold, deep = rgb("#FFD36B"), rgb("#E08A1E")
-    for (cx, h, w, c) in ((0.32, 0.5, 0.13, deep), (0.68, 0.46, 0.13, deep), (0.5, 0.78, 0.17, gold)):
-        top = 0.9 - h
-        p.poly([(cx, top), (cx + w, top + h * 0.35), (cx, 0.9), (cx - w, top + h * 0.35)], c, OUTLINE, 0.04)
-        p.poly([(cx, top), (cx + w, top + h * 0.35), (cx, top + h * 0.45)], (255, 255, 255, 90))
+    gold, light, deep = rgb("#FFC94A"), rgb("#FFF0B0"), rgb("#D9861C")
+    def gem(cx, cy, w, h, s):
+        top, mid, bot = cy - h * 0.5, cy - h * 0.12, cy + h * 0.5
+        out = [(cx - w, mid), (cx - w * 0.55, top), (cx + w * 0.55, top), (cx + w, mid), (cx, bot)]
+        p.poly(out, gold, OUTLINE, 0.045 * s)
+        p.poly([(cx - w, mid), (cx + w, mid), (cx, bot)], deep)                       # 下半暗面
+        p.poly([(cx - w * 0.55, top), (cx + w * 0.55, top), (cx + w * 0.25, mid), (cx - w * 0.25, mid)], light)  # 台面高光
+        p.poly([(cx - w * 0.25, mid), (cx + w * 0.25, mid), (cx, bot)], gold)
+        p.line(out + [out[0]], OUTLINE, 0.045 * s)
+    gem(0.7, 0.66, 0.16, 0.36, 0.7)
+    gem(0.42, 0.5, 0.32, 0.7, 1.0)
     return p.done()
 
 def icon_power(size):
