@@ -12,6 +12,28 @@ let quick = args.contains("quick")
 struct Job { let mine: Faction; let theirs: Faction; let diff: Difficulty; let autopilot: Bool; let seed: UInt64 }
 struct Result { let job: Job; let win: Bool; let draw: Bool; let time: Double; let timeout: Bool; let wall: Double }
 
+// 世界地图自检：autopilot-sim atlas —— 生成 20 张大陆，打印国家/城市数量、耗时，再模拟一段战役
+if args.count > 1 && args[1] == "atlas" {
+    for sd in UInt64(1)...20 {
+        let t0 = Date()
+        let a = WorldAtlas(seed: sd * 7919)
+        let dt = Date().timeIntervalSince(t0)
+        let isolated = a.cities.filter { $0.neighbors.isEmpty }.count
+        let perCountry = a.countries.map { c in a.cities.filter { $0.country == c.id }.count }
+        print("== 大陆 \(sd): 国家 \(a.countries.count) 城市 \(a.cities.count) 各国城市 \(perCountry) 孤立城市 \(isolated) 生成 \(String(format: "%.3f", dt)) 秒")
+        var st = CampaignState(seed: sd, player: 0, atlas: a, difficulty: .normal)
+        var rng = RNG(seed: sd)
+        for _ in 0..<60 where !st.won && !st.lost {
+            let targets = a.cities.indices.filter { st.canAttack($0, a) || st.threats[$0] != nil }
+            guard let c = targets.isEmpty ? nil : targets[rng.int(targets.count)] else { break }
+            _ = st.battle(for: c, atlas: a)
+            st.resolve(city: c, won: rng.chance(0.7), atlas: a, isZh: true)
+        }
+        print("   战役：\(st.turn - 1) 回合，占 \(st.owner.filter { $0 == st.player }.count) 城，胜 \(st.won) 负 \(st.lost)")
+    }
+    exit(0)
+}
+
 // 单局追踪：autopilot-sim trace [托管阵营] [对手阵营] [种子]
 if args.count > 1 && args[1] == "trace" {
     let a = Faction(rawValue: Int(args.count > 2 ? args[2] : "0") ?? 0) ?? .bastion
