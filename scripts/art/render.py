@@ -25,7 +25,7 @@ TMP = "/tmp/war-art"
 
 ELEV = 52.0
 DIRS = 16
-UNIT_FRAME = 1.7
+UNIT_FRAME = 1.9
 BLD_W, BLD_H, BLD_ANCHOR_Y = 1.24, 1.62, 0.38
 PX_PER_CELL = 72
 
@@ -33,8 +33,9 @@ FACTIONS = ["bastion", "tide", "echo", "canopy", "neon"]
 ROLES = ["harvester", "infantry", "antiArmor", "tank", "artillery", "special", "commander"]
 ROLE_RADIUS = {"harvester": 0.55, "infantry": 0.25, "antiArmor": 0.25, "tank": 0.45,
                "artillery": 0.45, "special": 0.5, "commander": 0.4}
-ROLE_SCALE = {"harvester": 1.05, "infantry": 1.25, "antiArmor": 1.25, "tank": 1.15,
-              "artillery": 1.1, "special": 1.15, "commander": 1.1}
+ROLE_SCALE = {"harvester": 1.1, "infantry": 1.45, "antiArmor": 1.45, "tank": 1.25,
+              "artillery": 1.2, "special": 1.25, "commander": 1.25}
+ROLE_FRAME = {"infantry": 2.7, "antiArmor": 2.7, "commander": 2.4}
 BUILDINGS = [("hq", 3), ("power", 2), ("refinery", 3), ("barracks", 2), ("factory", 3),
              ("turret", 1), ("radar", 2), ("tech", 2)]
 
@@ -629,115 +630,176 @@ UNIT_BUILDERS = dict(harvester=m_harvester, infantry=m_infantry, antiArmor=m_ant
 # ---------------------------------------------------------------- 建筑
 # 原点在占地中心，占地 side × side 格。
 
+def prism_roof(k, sx, sy, h, loc, m):
+    """三角屋脊（沿 x 方向）。loc 是底面中心。"""
+    x, y, z = loc
+    bm = bmesh.new()
+    a = [bm.verts.new((x - sx / 2, y - sy / 2, z)), bm.verts.new((x + sx / 2, y - sy / 2, z)),
+         bm.verts.new((x + sx / 2, y + sy / 2, z)), bm.verts.new((x - sx / 2, y + sy / 2, z))]
+    t = [bm.verts.new((x - sx / 2, y, z + h)), bm.verts.new((x + sx / 2, y, z + h))]
+    bm.faces.new((a[0], a[1], t[1], t[0])); bm.faces.new((a[2], a[3], t[0], t[1]))
+    bm.faces.new((a[0], t[0], a[3])); bm.faces.new((a[1], a[2], t[1]))
+    me = bpy.data.meshes.new("roof"); bm.to_mesh(me); bm.free()
+    o = bpy.data.objects.new("roof", me); bpy.context.scene.collection.objects.link(o)
+    return _fin(o, m)
+
+def hangar(k, sx, sy, loc, m):
+    """半圆筒机库顶（沿 y 方向）。"""
+    x, y, z = loc
+    o = cyl(sx / 2, sy, (x, y, z), m, n=20, rot=(math.pi / 2, 0, 0), smooth=True)
+    return o
+
+def flourish(k, sx, sy, z, loc):
+    """阵营装饰：放在建筑正面上沿。"""
+    x, y, _ = loc
+    f = k.f
+    if f == "bastion":
+        for i in range(-3, 4):
+            box(sx * 0.07, 0.03, 0.06, (x + i * sx * 0.13, y - sy / 2 - 0.01, z), mat("hazard", "#FFD24A", 0.5), rot=(0, 0.6, 0))
+    elif f == "tide":
+        for i in range(-2, 3):
+            cone(0.05, 0.12, (x + i * sx * 0.2, y - sy / 2, z + 0.05), k.S, n=3, rot=(0, 0, 0))
+    elif f == "echo":
+        box(sx * 1.01, 0.02, 0.025, (x, y - sy / 2 - 0.005, z), k.G)
+    elif f == "canopy":
+        for i in range(-2, 3):
+            ball(0.05, (x + i * sx * 0.2, y - sy / 2, z), k.M, ico=True, sub=1, smooth=False)
+    elif f == "neon":
+        for i in range(-3, 4):
+            ball(0.028, (x + i * sx * 0.13, y - sy / 2 - 0.01, z), k.G)
+
+def wall(k, sx, sy, sz, loc, roof=True):
+    """通用主体：主色墙 + 浅色顶，配阵营装饰。loc 是底面中心。"""
+    x, y, z = loc
+    f = k.f
+    wallm = {"bastion": k.M, "tide": k.A, "echo": k.S, "canopy": k.WOOD, "neon": k.S}[f]
+    topm = {"bastion": k.S, "tide": k.M, "echo": k.M, "canopy": k.M, "neon": k.M}[f]
+    bev = {"bastion": 0.04, "tide": 0.12, "echo": 0.0, "canopy": 0.06, "neon": 0.06}[f]
+    box(sx, sy, sz, (x, y, z + sz / 2), wallm, bevel=bev, seg=2 if f in ("tide", "neon") else 1)
+    if roof:
+        box(sx * 1.04, sy * 1.04, 0.06, (x, y, z + sz + 0.03), topm, bevel=0.02)
+    flourish(k, sx, sy, z + sz * 0.75, loc)
+
 def b_hq(k, s):
     k_pad(k, s)
-    k_block(k, s * 0.62, s * 0.5, 0.55, (0, 0.05, 0.06))
-    k_tower(k, 0.22, 0.9, (-s * 0.28, -s * 0.22, 0.06))
-    k_tower(k, 0.18, 0.7, (s * 0.3, s * 0.25, 0.06))
-    k_core(k, 0.16, (0, 0.05, 0.85 if k.f != "canopy" else 1.25))
-    if k.f == "neon":
-        star(0.4, 0.17, 0.08, (0, 0.05, 0.72), k.M)
-    box(0.2, 0.06, 0.18, (0, -s * 0.2 - 0.02, 0.15), k.D)
+    f = k.f
+    wall(k, s * 0.72, s * 0.56, 0.42, (0, 0.04, 0.05))
+    # 中央指挥塔
+    cyl(0.32, 0.6, (0, 0.1, 0.77), k.S if f != "canopy" else k.WOOD, n=6 if f == "bastion" else (4 if f == "echo" else 16), smooth=f in ("tide", "neon"))
+    cyl(0.36, 0.06, (0, 0.1, 1.08), k.M, n=6 if f == "bastion" else (4 if f == "echo" else 16))
+    k_core(k, 0.17, (0, 0.1, 1.3))
+    # 两侧旗杆
+    for sx in (-1, 1):
+        cyl(0.02, 0.9, (sx * s * 0.34, -s * 0.24, 0.5), k.D, n=6)
+        box(0.24, 0.012, 0.15, (sx * s * 0.34 + 0.12, -s * 0.24, 0.85), k.M)
+    # 大门
+    box(0.42, 0.05, 0.28, (0, -s * 0.24 - 0.01, 0.19), k.D)
+    if f == "neon":
+        star(0.34, 0.15, 0.06, (0, -s * 0.24 - 0.04, 0.62), k.G, rot=(math.pi / 2, 0, 0))
 
 def b_power(k, s):
     k_pad(k, s)
-    f = k.f
-    if f == "bastion":
-        box(s * 0.7, s * 0.6, 0.45, (0, 0, 0.29), k.M, bevel=0.05)
-        for i in range(4):
-            box(0.08, s * 0.6, 0.3, (-0.3 + i * 0.2, 0, 0.58), k.S, bevel=0.01)
-    elif f == "tide":
-        cyl(s * 0.38, 0.18, (0, 0, 0.15), k.M, n=24)
-        cyl(s * 0.3, 0.02, (0, 0, 0.245), mat("water", "#1B5E7D", 0.05, 0, 0.3), n=24)
-        for a in range(3):
-            box(0.06, s * 0.26, 0.04, (0, 0, 0.28), k.A, rot=(0, 0, a * 2.094))
-    elif f == "echo":
-        cyl(s * 0.3, 0.12, (0, 0, 0.12), k.S, n=8)
-        diamond(0.26, 0.6, (0, 0, 0.62), k.G)
-        for a in range(4):
-            box(0.03, 0.03, 0.5, (math.cos(a * 1.57 + 0.78) * 0.32, math.sin(a * 1.57 + 0.78) * 0.32, 0.37), k.M)
-    elif f == "canopy":
-        k_tower(k, 0.35, 0.55, (0, 0, 0.05))
-        for a in range(6):
-            ball(0.06, (math.cos(a) * 0.3, math.sin(a) * 0.3, 0.62), k.G, ico=True, sub=1)
-    elif f == "neon":
-        box(s * 0.7, s * 0.5, 0.35, (0, 0, 0.23), k.S, bevel=0.05)
-        box(s * 0.74, 0.06, 0.28, (0, -s * 0.25, 0.48), k.M)
-        for i in range(4):
-            star(0.07, 0.03, 0.03, (-0.36 + i * 0.24, -s * 0.25 - 0.04, 0.5), k.G, rot=(math.pi / 2, 0, 0))
-    k_core(k, 0.08, (s * 0.28, s * 0.28, 0.2))
+    # 两座冷却塔，顶上发光
+    for i, (x, y) in enumerate(((-0.3, 0.15), (0.32, -0.05))):
+        h = 0.85 if i == 0 else 0.7
+        cyl(0.3, h, (x, y, 0.05 + h / 2), k.S if k.f != "tide" else k.A, n=20, r2=0.2, smooth=True)
+        cyl(0.205, 0.05, (x, y, 0.05 + h), k.G, n=20)
+        cyl(0.31, 0.07, (x, y, 0.05 + h * 0.35), k.M, n=20)
+    wall(k, 0.5, 0.36, 0.26, (0, -s * 0.28, 0.05))
+    k_core(k, 0.09, (0.0, -s * 0.28, 0.48))
 
 def b_refinery(k, s):
     k_pad(k, s)
-    k_block(k, s * 0.5, s * 0.42, 0.5, (-s * 0.18, s * 0.12, 0.06))
-    # 辉砂料仓
-    for i, (x, y) in enumerate(((s * 0.26, s * 0.2), (s * 0.26, -s * 0.12))):
-        cyl(0.24, 0.55, (x, y, 0.33), k.S, n=12 if k.f != "bastion" else 6)
-        cyl(0.2, 0.06, (x, y, 0.62), k.SAND, n=12)
-    # 卸货台
-    box(s * 0.36, s * 0.28, 0.05, (-s * 0.18, -s * 0.3, 0.08), k.D)
-    for x in (-0.3, -0.05):
-        cone(0.06, 0.18, (x - s * 0.08, -s * 0.3, 0.19), k.SAND, n=5)
+    wall(k, s * 0.46, s * 0.4, 0.4, (-s * 0.2, s * 0.14, 0.05))
+    # 三个料仓
+    for (x, y) in ((s * 0.22, s * 0.28), (s * 0.34, s * 0.02), (s * 0.12, s * 0.02)):
+        cyl(0.2, 0.7, (x, y, 0.4), k.M, n=6 if k.f == "bastion" else 16, smooth=k.f != "bastion")
+        cone(0.2, 0.16, (x, y, 0.83), k.S, n=6 if k.f == "bastion" else 16)
+        cyl(0.205, 0.05, (x, y, 0.55), k.G, n=6 if k.f == "bastion" else 16)
+    # 传送带 + 卸货台上的辉砂堆
+    box(0.12, s * 0.46, 0.05, (-s * 0.05, -s * 0.12, 0.3), k.D, rot=(0.35, 0, 0))
+    box(s * 0.44, s * 0.3, 0.05, (-s * 0.22, -s * 0.3, 0.07), k.D)
+    for (x, y, h) in ((-0.55, -0.85, 0.22), (-0.35, -0.95, 0.16), (-0.75, -0.95, 0.14), (-0.45, -0.75, 0.12)):
+        cone(0.09, h, (x, y, 0.1 + h / 2), k.SAND, n=5)
 
 def b_barracks(k, s):
     k_pad(k, s)
-    k_block(k, s * 0.7, s * 0.5, 0.36, (0, 0.08, 0.06))
-    k_roof(k, s * 0.72, s * 0.52, (0, 0.08, 0.42 if k.f != "canopy" else 0.62))
-    box(0.3, 0.05, 0.22, (0, -s * 0.18, 0.17), k.D)
-    flag_m = k.M
-    cyl(0.015, 0.6, (s * 0.36, -s * 0.32, 0.36), k.D, n=6)
-    box(0.2, 0.01, 0.12, (s * 0.36 + 0.1, -s * 0.32, 0.6), flag_m)
+    f = k.f
+    wallm = {"bastion": k.M, "tide": k.A, "echo": k.S, "canopy": k.WOOD, "neon": k.S}[f]
+    box(s * 0.7, s * 0.42, 0.3, (0, 0.14, 0.2), wallm, bevel=0.03)
+    prism_roof(k, s * 0.76, s * 0.5, 0.28, (0, 0.14, 0.35), k.M)
+    flourish(k, s * 0.7, s * 0.42, 0.3, (0, 0.14, 0))
+    box(0.22, 0.04, 0.2, (0, -s * 0.07 + 0.0, 0.15), k.D)
+    # 训练场：几个木桩和一面旗
+    for i in range(4):
+        cyl(0.03, 0.18, (-0.5 + i * 0.22, -s * 0.33, 0.14), k.WOOD, n=6)
+    cyl(0.018, 0.7, (s * 0.38, -s * 0.34, 0.4), k.D, n=6)
+    box(0.22, 0.012, 0.13, (s * 0.38 + 0.11, -s * 0.34, 0.68), k.G if f in ("echo", "neon") else k.M)
 
 def b_factory(k, s):
     k_pad(k, s)
-    k_block(k, s * 0.78, s * 0.52, 0.5, (0, s * 0.12, 0.06))
-    k_roof(k, s * 0.8, s * 0.54, (0, s * 0.12, 0.56 if k.f != "canopy" else 0.8))
-    # 大门 + 出车坡
-    box(0.6, 0.05, 0.36, (0, -s * 0.14 - 0.01, 0.24), k.D)
-    box(0.6, s * 0.18, 0.04, (0, -s * 0.27, 0.06), k.S, rot=(0.08, 0, 0))
-    k_tower(k, 0.13, 0.75, (-s * 0.34, s * 0.3, 0.06))
-    k_core(k, 0.07, (s * 0.32, s * 0.34, 0.7))
+    f = k.f
+    # 机库：半圆筒顶
+    wallm = {"bastion": k.S, "tide": k.A, "echo": k.S, "canopy": k.WOOD, "neon": k.S}[f]
+    box(s * 0.62, s * 0.6, 0.22, (-s * 0.06, s * 0.08, 0.16), wallm, bevel=0.02)
+    hangar(k, s * 0.62, s * 0.6, (-s * 0.06, s * 0.08, 0.27), k.M)
+    # 大门（正面）
+    box(s * 0.36, 0.04, 0.34, (-s * 0.06, -s * 0.22 - 0.01, 0.22), k.D)
+    for i in range(4):
+        box(s * 0.36, 0.045, 0.012, (-s * 0.06, -s * 0.22 - 0.012, 0.1 + i * 0.08), k.S)
+    flourish(k, s * 0.62, s * 0.6, 0.46, (-s * 0.06, s * 0.08, 0))
+    # 吊车
+    cyl(0.04, 1.0, (s * 0.38, s * 0.3, 0.55), k.D, n=6)
+    box(0.06, 0.8, 0.06, (s * 0.38, s * 0.0, 1.05), k.M)
+    box(0.02, 0.02, 0.3, (s * 0.38, -s * 0.2, 0.9), k.D)
+    # 出车坡
+    box(0.6, s * 0.16, 0.03, (-s * 0.06, -s * 0.36, 0.06), k.S, rot=(0.08, 0, 0))
 
 def b_turret(k, s):
     k_pad(k, s)
     f = k.f
+    cyl(0.32, 0.22, (0, 0, 0.16), k.S, n=6 if f == "bastion" else (4 if f == "echo" else 16))
+    cyl(0.25, 0.06, (0, 0, 0.3), k.M, n=6 if f == "bastion" else (4 if f == "echo" else 16))
+    top = 0.42
     if f == "neon":
-        cyl(0.22, 0.2, (0, 0, 0.16), k.S, n=12)
-        cyl(0.04, 0.3, (0, 0, 0.4), k.D, n=6)
-        cone(0.16, 0.22, (0, 0.06, 0.58), k.A, n=12, rot=(-1.2, 0, 0))
-        cyl(0.13, 0.02, (0, 0.14, 0.62), k.G, n=12, rot=(-1.2 + math.pi / 2, 0, 0))
+        cone(0.2, 0.26, (0, 0.08, top + 0.05), k.A, n=14, rot=(-1.2, 0, 0))
+        cyl(0.17, 0.02, (0, 0.18, top + 0.1), k.G, n=14, rot=(-1.2 + math.pi / 2, 0, 0))
+    elif f == "echo":
+        diamond(0.18, 0.28, (0, 0, top + 0.08), k.M)
+        box(0.025, 0.5, 0.025, (0, 0.28, top + 0.06), k.G)
+    elif f == "tide":
+        ball(0.17, (0, 0, top), k.GL)
+        for sx in (-0.07, 0.07):
+            cyl(0.026, 0.44, (sx, 0.26, top), k.M, n=8, rot=(math.pi / 2, 0, 0))
+    elif f == "canopy":
+        ball(0.18, (0, 0, top), k.WOOD, scale=(1, 1, 0.7), ico=True, sub=1, smooth=False)
+        cyl(0.045, 0.42, (0, 0.26, top + 0.05), k.D, n=6, rot=(math.pi / 2 - 0.15, 0, 0))
+        ball(0.07, (0, 0, top + 0.12), k.M, ico=True, sub=1, smooth=False)
     else:
-        k_tower(k, 0.2, 0.22, (0, 0, 0.06))
-        top = 0.3 if f != "canopy" else 0.45
-        if f == "echo":
-            diamond(0.14, 0.22, (0, 0, top + 0.08), k.S)
-            box(0.02, 0.4, 0.02, (0, 0.2, top + 0.06), k.G)
-        elif f == "tide":
-            ball(0.14, (0, 0, top + 0.05), k.GL)
-            for sx in (-0.06, 0.06):
-                cyl(0.022, 0.34, (sx, 0.18, top + 0.04), k.S, n=8, rot=(math.pi / 2, 0, 0))
-        else:
-            ball(0.13, (0, 0, top + 0.06), k.S if f == "bastion" else k.WOOD, scale=(1, 1, 0.7))
-            cyl(0.03, 0.36, (0, 0.2, top + 0.07), k.D, n=8, rot=(math.pi / 2, 0, 0))
+        box(0.3, 0.3, 0.16, (0, -0.02, top), k.M, bevel=0.03)
+        for sx in (-0.06, 0.06):
+            cyl(0.03, 0.46, (sx, 0.28, top + 0.02), k.D, n=8, rot=(math.pi / 2, 0, 0))
 
 def b_radar(k, s):
     k_pad(k, s)
-    k_block(k, s * 0.45, s * 0.45, 0.3, (-s * 0.15, -s * 0.1, 0.06))
-    k_tower(k, 0.06, 0.6, (s * 0.15, s * 0.12, 0.06))
+    wall(k, s * 0.36, s * 0.34, 0.3, (-s * 0.2, -s * 0.16, 0.05))
+    # 高桅杆 + 大雷达盘
+    cyl(0.07, 0.9, (s * 0.15, s * 0.14, 0.5), k.D, n=8)
     dish = mat(k.f + "dish", PAL[k.f]["acc"], 0.35)
-    cyl(0.34, 0.08, (s * 0.15, s * 0.12, 0.78), dish, n=20, r2=0.08, rot=(0.6, 0, 0.5))
-    ball(0.04, (s * 0.15, s * 0.12 + 0.02, 0.84), k.G)
+    cyl(0.48, 0.1, (s * 0.15, s * 0.14, 1.02), dish, n=24, r2=0.1, rot=(0.7, 0, 0.5))
+    cyl(0.49, 0.03, (s * 0.15, s * 0.14 - 0.01, 1.0), k.M, n=24, rot=(0.7, 0, 0.5))
+    ball(0.05, (s * 0.15, s * 0.14 + 0.05, 1.1), k.G)
 
 def b_tech(k, s):
     k_pad(k, s)
-    k_block(k, s * 0.6, s * 0.6, 0.3, (0, 0, 0.06))
-    if k.f == "canopy":
-        k_core(k, 0.16, (0, 0, 0.95))
-    else:
-        cyl(0.2, 0.3, (0, 0, 0.5), k.GL, n=16, smooth=True)
-        k_core(k, 0.12, (0, 0, 0.55))
-        for a in range(4):
-            box(0.04, 0.04, 0.4, (math.cos(a * 1.57) * 0.3, math.sin(a * 1.57) * 0.3, 0.55), k.S)
+    f = k.f
+    cyl(s * 0.36, 0.2, (0, 0, 0.15), k.S, n=8 if f != "tide" else 24)
+    flourish(k, s * 0.6, s * 0.6, 0.2, (0, 0, 0))
+    # 玻璃穹顶 + 发光尖塔
+    ball(s * 0.3, (0, 0, 0.25), mat(f + "dome", PAL[f]["glass"], 0.05, 0, 0.35, alpha=0.55), scale=(1, 1, 0.75))
+    k_core(k, 0.13, (0, 0, 0.45))
+    cyl(0.03, 0.6, (0, 0, 0.85), k.D, n=6)
+    diamond(0.07, 0.2, (0, 0, 1.2), k.G)
 
 BUILDERS = dict(hq=b_hq, power=b_power, refinery=b_refinery, barracks=b_barracks, factory=b_factory,
                 turret=b_turret, radar=b_radar, tech=b_tech)
@@ -861,7 +923,7 @@ def do_faction(f):
         root = join_parts()
         root.scale = (ROLE_SCALE[role],) * 3
         r = ROLE_RADIUS[role]
-        ext = r * 2 * UNIT_FRAME
+        ext = r * 2 * ROLE_FRAME.get(role, UNIT_FRAME)
         px = int(round(ext * PX_PER_CELL / 2)) * 2
         dirs = 1 if ARGS.quick else DIRS
         for d in range(dirs):
