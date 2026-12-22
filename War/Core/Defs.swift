@@ -225,17 +225,17 @@ public enum GameData {
                 d.weapon = Weapon(range: 5, damage: 60, cooldown: 2.0, vs: [0.7, 1.0, 1.0, 1.0])
             }
         case .tide:
-            if d.role == .infantry { d.speed *= 1.3; d.cost = 90; d.hp = 90 }
+            if d.role == .infantry { d.speed *= 1.3; d.cost = 90; d.hp = 100 }
             if d.role == .harvester { d.moveClass = .amphibious }
-            if d.role == .tank { d.moveClass = .amphibious; d.hp = 390; d.speed = 2.2; d.cost = 650 }
+            if d.role == .tank { d.moveClass = .amphibious; d.hp = 450; d.speed = 2.2; d.cost = 650 }
             if d.role == .special {
                 d.cost = 900; d.hp = 420; d.armor = .light; d.speed = 2.4; d.burrows = true
-                d.weapon = Weapon(range: 2.0, damage: 75, cooldown: 1.5, vs: [0.8, 1.2, 1.0, 1.0])
+                d.weapon = Weapon(range: 2.0, damage: 85, cooldown: 1.4, vs: [0.8, 1.2, 1.0, 1.0])
             }
             if d.role == .commander { d.moveClass = .amphibious }
         case .echo:
             if d.role == .infantry { d.decoys = true; d.cost = 120 }
-            if d.role == .tank { d.hp = 410; d.speed = 2.0 }
+            if d.role == .tank { d.hp = 440; d.speed = 2.0 }
             if d.role == .artillery { d.weapon?.damage = 60; d.weapon?.cooldown = 3.0 }
             if d.role == .special {
                 d.cost = 1000; d.hp = 400; d.stealth = true

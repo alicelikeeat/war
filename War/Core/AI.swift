@@ -32,8 +32,8 @@ public struct AIProfile {
                              protectCommander: false, skillQuality: 0.55, focusFire: false, extraProducers: false, econDiscipline: 0.45)
         case .veteran:
             return AIProfile(strategicInterval: 2.5, tacticalInterval: 1.6, harvestersPerRefinery: 2, maxRefineries: 2, attackValue: 4500, attackRatio: 1.1,
-                             buildDelay: 1.5, maxTurrets: 2, skipProduction: 0.08, retreat: true, counter: false, expand: false,
-                             protectCommander: false, skillQuality: 0.75, focusFire: false, extraProducers: false, econDiscipline: 0.65)
+                             buildDelay: 1.5, maxTurrets: 2, skipProduction: 0.1, retreat: true, counter: false, expand: false,
+                             protectCommander: false, skillQuality: 0.75, focusFire: false, extraProducers: false, econDiscipline: 0.55)
         case .brutal:
             return .best
         }
