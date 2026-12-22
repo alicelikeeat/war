@@ -293,6 +293,8 @@ public final class AIController {
             }
         } else {
             weights = [(.tank, 0.55), (.artillery, 0.2), (.special, 0.25)]
+            // 潮汐公社的蛙跃车两栖，最强档多出一些
+            if profile.counter && f == .tide { weights = [(.tank, 0.7), (.artillery, 0.12), (.special, 0.18)] }
             if profile.counter {
                 let inf = (enemyMix[.infantry] ?? 0) + (enemyMix[.antiArmor] ?? 0)
                 let veh = (enemyMix[.tank] ?? 0) + (enemyMix[.special] ?? 0) + (enemyMix[.artillery] ?? 0)
@@ -324,7 +326,10 @@ public final class AIController {
         let army = w.units.filter { $0.owner == playerId && $0.alive && $0.isCombat }
         guard !army.isEmpty else { return }
         // 混编部队里的两栖单位跟着陆军走，不单独过河送死
-        let hasLand = army.contains { $0.def.moveClass == .land }
+        // 陆军占多数时两栖单位跟着走；以两栖为主时整支部队抄水路
+        let landValue = army.reduce(0.0) { $0 + ($1.def.moveClass == .land ? Double($1.value) : 0) }
+        let totalValue = army.reduce(0.0) { $0 + Double($1.value) }
+        let hasLand = landValue > totalValue * 0.4
         for u in army where u.def.moveClass == .amphibious { u.groupLand = hasLand }
         let own = w.buildingsOf(playerId)
         let armyValue = army.reduce(0.0) { $0 + Double($1.value) }

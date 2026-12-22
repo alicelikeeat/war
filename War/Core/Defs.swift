@@ -242,7 +242,7 @@ public enum GameData {
                 d.weapon = Weapon(range: 4.5, damage: 58, cooldown: 1.6, vs: [0.6, 1.0, 1.05, 0.8])
             }
         case .canopy:
-            if d.role != .decoy { d.regen = max(d.regen, d.hp * 0.012); d.hp *= 1.08; d.speed *= 0.95 }
+            if d.role != .decoy { d.regen = max(d.regen, d.hp * 0.015); d.hp *= 1.1; d.speed *= 0.97 }
             if d.role == .special {
                 d.cost = 600; d.buildTime = 9; d.hp = 380; d.armor = .light; d.speed = 2.6; d.radius = 0.4
                 d.weapon = Weapon(range: 1.5, damage: 30, cooldown: 0.6, vs: [1.2, 1.0, 0.7, 0.8])
