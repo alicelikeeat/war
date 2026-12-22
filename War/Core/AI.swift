@@ -323,6 +323,9 @@ public final class AIController {
     private func tactical(_ w: World) {
         let army = w.units.filter { $0.owner == playerId && $0.alive && $0.isCombat }
         guard !army.isEmpty else { return }
+        // 混编部队里的两栖单位跟着陆军走，不单独过河送死
+        let hasLand = army.contains { $0.def.moveClass == .land }
+        for u in army where u.def.moveClass == .amphibious { u.groupLand = hasLand }
         let own = w.buildingsOf(playerId)
         let armyValue = army.reduce(0.0) { $0 + Double($1.value) }
 

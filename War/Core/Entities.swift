@@ -45,6 +45,8 @@ public final class Unit {
     public var oreCell: Int = -1
     public var refineryId: Int = -1
     public var stuckTicks = 0
+    /// 和陆军一起行动的两栖单位：走陆路，不单独抄近道过河
+    public var groupLand = false
     public var veterancy = 0
     public var kills = 0
 

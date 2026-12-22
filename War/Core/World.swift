@@ -666,8 +666,13 @@ public final class World {
         return best
     }
 
-    private func steer(_ u: Unit, to target: Vec2, mc: MoveClass) {
+    private func steer(_ u: Unit, to target: Vec2, mc mcIn: MoveClass) {
         guard u.canMove else { u.vel = .zero; return }
+        var mc = mcIn
+        if u.groupLand && mc == .amphibious {
+            let here = map.cellOf(u.pos)
+            if map.passable(here.x, here.y, .land) { mc = .land }
+        }
         let d = u.pos.dist(target)
         var dir: Vec2
         if d < 1.6 {
@@ -814,7 +819,7 @@ public final class World {
     }
 
     private func regrowOre() {
-        for i in oreCells where map.ore[i] < map.oreMax[i] { map.ore[i] = min(map.oreMax[i], map.ore[i] + 0.35) }
+        for i in oreCells where map.ore[i] < map.oreMax[i] { map.ore[i] = min(map.oreMax[i], map.ore[i] + 0.8) }
     }
 
     // MARK: 建筑
@@ -907,8 +912,10 @@ public final class World {
                 u.revealedUntil = time + 0.5; break
             }
             if time > u.revealedUntil {
-                for b in buildings where b.alive && enemies(of: b.owner, u.owner) && b.center.dist(u.pos) <= 2.5 + b.radius {
-                    u.revealedUntil = time + 0.5; break
+                for b in buildings where b.alive && enemies(of: b.owner, u.owner) {
+                    // 防御塔在射程内、雷达在 10 格内能看穿隐形
+                    let r: Double = b.def.kind == .turret ? (b.def.weapon?.range ?? 5) : (b.def.kind == .radar ? 10 : 2.5 + b.radius)
+                    if b.center.dist(u.pos) <= r { u.revealedUntil = time + 0.5; break }
                 }
             }
         }
@@ -923,9 +930,12 @@ public final class World {
     private func checkVictory() {
         guard tick % 15 == 0 else { return }
         for p in players where !p.defeated {
-            if !buildings.contains(where: { $0.owner == p.id && $0.alive }) {
+            // 失去所有能生产的建筑（建造厂、精炼厂、兵营、车厂）就算输，剩下的电厂和炮塔一起瓦解
+            let canProduce = buildings.contains { $0.owner == p.id && $0.alive && [.hq, .refinery, .barracks, .factory].contains($0.def.kind) }
+            if !canProduce {
                 p.defeated = true
                 for u in units where u.owner == p.id { u.hp = 0 }
+                for b in buildings where b.owner == p.id { b.hp = 0 }
                 emit(.defeated(player: p.id))
             }
         }
