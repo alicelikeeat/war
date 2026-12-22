@@ -685,7 +685,7 @@ public final class World {
         } else {
             dir = (target - u.pos).normalized
         }
-        let speed = u.def.speed * (map.terrain[map.idx(map.cellOf(u.pos).x, map.cellOf(u.pos).y)] == .shallow && mc == .land ? 0.7 : 1.0)
+        let speed = min(u.def.speed, u.speedCap) * (map.terrain[map.idx(map.cellOf(u.pos).x, map.cellOf(u.pos).y)] == .shallow && mc == .land ? 0.7 : 1.0)
         u.vel = dir * speed
         if u.vel.lengthSq > 0.0001 { u.facing = u.vel.angle }
     }

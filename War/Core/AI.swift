@@ -293,8 +293,6 @@ public final class AIController {
             }
         } else {
             weights = [(.tank, 0.55), (.artillery, 0.2), (.special, 0.25)]
-            // 潮汐公社的蛙跃车两栖，最强档多出一些
-            if profile.counter && f == .tide { weights = [(.tank, 0.7), (.artillery, 0.12), (.special, 0.18)] }
             if profile.counter {
                 let inf = (enemyMix[.infantry] ?? 0) + (enemyMix[.antiArmor] ?? 0)
                 let veh = (enemyMix[.tank] ?? 0) + (enemyMix[.special] ?? 0) + (enemyMix[.artillery] ?? 0)
@@ -329,7 +327,7 @@ public final class AIController {
         // 陆军占多数时两栖单位跟着走；以两栖为主时整支部队抄水路
         let landValue = army.reduce(0.0) { $0 + ($1.def.moveClass == .land ? Double($1.value) : 0) }
         let totalValue = army.reduce(0.0) { $0 + Double($1.value) }
-        let hasLand = landValue > totalValue * 0.4
+        let hasLand = landValue > totalValue * 0.25
         for u in army where u.def.moveClass == .amphibious { u.groupLand = hasLand }
         let own = w.buildingsOf(playerId)
         let armyValue = army.reduce(0.0) { $0 + Double($1.value) }
@@ -378,6 +376,7 @@ public final class AIController {
 
         switch phase {
         case .gather, .regroup:
+            for u in army where u.speedCap < .infinity { u.speedCap = .infinity }
             for u in army where u.order == .idle || u.order == .hold {
                 if u.deployed { if threat == nil { w.commandDeploy([u.id], deploy: false) } else { continue } }
                 if u.pos.dist(rally) > 4 { w.commandMove([u.id], to: rally, attackMove: true) }
@@ -416,6 +415,12 @@ public final class AIController {
                 phase = .gather
                 for u in army where !u.deployed { w.commandMove([u.id], to: rally, attackMove: false) }
                 return
+            }
+            // 行军时按最慢的单位走，别让快的先到先送（最强档才会）
+            if profile.focusFire {
+                let marching = army.filter { !$0.deployed && $0.def.role != .commander }
+                let slowest = marching.map { $0.def.speed }.min() ?? 1
+                for u in army { u.speedCap = enemyNear > 0 ? .infinity : max(slowest * 1.1, 1.0) }
             }
             // 集火：射程内残血优先
             if profile.focusFire { focus(w, army) }
