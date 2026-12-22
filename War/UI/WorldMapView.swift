@@ -268,8 +268,15 @@ private struct MapCanvas: View {
                     let mine = atlas.cities.filter { state.owner[$0.id] == co.id }
                     guard !mine.isEmpty else { continue }
                     let cx = mine.reduce(0.0) { $0 + $1.pos.x } / Double(mine.count), cy = mine.reduce(0.0) { $0 + $1.pos.y } / Double(mine.count)
-                    let t = Text(L(co.zh, co.en)).font(.system(size: 13, weight: .heavy, design: .rounded)).foregroundStyle(.white.opacity(0.92))
-                    ctx.draw(t, at: sp(WPoint(cx, cy)))
+                    // 国名放在版图中心偏下一点，避开首都的星标
+                    let t = Text(L(co.zh, co.en)).font(.system(size: 14, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                    var q = sp(WPoint(cx, cy))
+                    let cap = sp(atlas.cities[co.capital].pos)
+                    if hypot(cap.x - q.x, cap.y - q.y) < 30 { q.y = cap.y + 26 }
+                    var shadow = ctx
+                    shadow.opacity = 0.55
+                    shadow.draw(Text(L(co.zh, co.en)).font(.system(size: 14, weight: .heavy, design: .rounded)).foregroundStyle(.black), at: CGPoint(x: q.x + 1, y: q.y + 1.5))
+                    ctx.draw(t, at: q)
                 }
             }
             // 城市

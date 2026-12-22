@@ -248,7 +248,7 @@ final class GameScene: SKScene {
                 }
                 node.position = scenePoint(b.center)
                 // 南边的建筑盖住北边的（3D 图往上伸）
-                node.zPosition = 5 - CGFloat(b.center.y) * 0.001
+                node.zPosition = 5 - CGFloat(max(-900, min(900, b.center.y - org.y))) * 0.001
                 worldNode.addChild(node)
                 buildingNodes[b.id] = node
                 node.setScale(0.6)
