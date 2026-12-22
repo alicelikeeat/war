@@ -60,7 +60,8 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee xcodebuild.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
-          grep -E "error:" xcodebuild.log | sort -u | head -40 | while read -r l; do echo "::error title=xcodebuild::$l"; done
+          grep -E "error:" xcodebuild.log | sort -u | head -40 | while read -r l; do echo "::error title=xcodebuild::$l"; done || true
+          grep -q "BUILD SUCCEEDED" xcodebuild.log || tail -60 xcodebuild.log
           # 只看绿勾不够：必须真的产出 .app
           test -d build/Build/Products/Release-iphoneos/War.app
 

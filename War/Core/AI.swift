@@ -267,6 +267,7 @@ public final class AIController {
         let harvTarget = min(refs * profile.harvestersPerRefinery, 9)
         if w.has(playerId, .factory) && harvesters + queuedHarv < harvTarget {
             if p.money >= 1000 { w.queueUnit(playerId, GameData.unit(f, .harvester)) }
+            else if harvesters + queuedHarv == 0 && refs > 0 { reserve = max(reserve, 1000) }   // 一辆采砂车都没有时，无论如何先攒钱
             else if safe && rng.chance(profile.econDiscipline) && (lastThreat == nil || w.time - threatSeenAt > 20) { reserve = max(reserve, 1000) }
         }
         guard doDefense || doOffense || doEconomy else { return }
