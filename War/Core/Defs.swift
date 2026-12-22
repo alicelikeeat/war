@@ -250,7 +250,7 @@ public enum GameData {
             }
         case .neon:
             if d.role == .infantry { d.speed = 1.7; d.cost = 90; d.hp = 95 }
-            if d.role == .tank { d.weapon?.splash = 0.8; d.weapon?.damage = 38 }
+            if d.role == .tank { d.weapon?.splash = 0.8; d.weapon?.damage = 41 }
             if d.role == .special {
                 d.cost = 1100; d.hp = 520; d.armor = .light; d.speed = 1.4; d.aura = 0.2
                 d.weapon = Weapon(range: 4, damage: 22, cooldown: 1.0, vs: [1.0, 0.9, 0.7, 0.6], splash: 1.0)
