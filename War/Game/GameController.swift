@@ -230,7 +230,8 @@ final class GameSession: ObservableObject {
             s.buildProgress = min(1, j.progress / GameData.building(p.faction, j.kind).buildTime)
             s.buildReady = j.ready
         }
-        s.buildOptions = [.power, .refinery, .barracks, .factory, .turret, .radar, .tech].map { k in
+        let kinds: [BuildingKind] = [.power, .refinery, .barracks, .factory, .turret, .radar, .tech]
+        s.buildOptions = kinds.map { k -> BuildOption in
             let d = GameData.building(p.faction, k)
             return BuildOption(kind: k, name: d.name, cost: d.cost, enabled: w.canBuild(me, k))
         }

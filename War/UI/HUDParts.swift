@@ -269,6 +269,7 @@ struct MinimapView: View {
             })
         }
         .onAppear { terrain = MinimapView.render(session.world.map) }
+        .onChange(of: ObjectIdentifier(session.world)) { _, _ in terrain = MinimapView.render(session.world.map) }
     }
 
     static func render(_ m: GameMap) -> UIImage {
