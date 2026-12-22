@@ -60,7 +60,7 @@ struct WorldMapView: View {
     @State private var pinchStart: CGFloat? = nil
     @State private var dragStart: WPoint? = nil
     @State private var selected: Int? = nil
-    @State private var mapImage: UIImage? = nil
+    @State private var mapImage: MapLayer? = nil
 
     static let countryColors: [Color] = [
         Color(red: 1.0, green: 0.54, blue: 0.24), Color(red: 0.18, green: 0.78, blue: 0.94), Color(red: 0.65, green: 0.42, blue: 1.0),
@@ -173,7 +173,7 @@ struct WorldMapView: View {
     }
 
     /// 国家版图底图（360×240，后台线程画，开局和占领变化时重画一次）
-    static func render(_ a: WorldAtlas, _ s: CampaignState) -> UIImage? {
+    static func render(_ a: WorldAtlas, _ s: CampaignState) -> MapLayer? {
         let W = 360, H = 240
         let sx = WorldAtlas.widthKm / Double(W), sy = WorldAtlas.heightKm / Double(H)
         var hgt = [Double](repeating: 0, count: W * H)
@@ -215,11 +215,11 @@ struct WorldMapView: View {
               let cg = CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W * 4, space: CGColorSpaceCreateDeviceRGB(),
                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { return nil }
-        return UIImage(cgImage: cg)
+        return MapLayer(image: UIImage(cgImage: cg), owner: owner.map { Int8(clamping: $0) }, w: W, h: H)
     }
 
     /// 在后台画底图，画好再换上，不卡界面
-    static func renderAsync(_ a: WorldAtlas, _ s: CampaignState, done: @escaping (UIImage?) -> Void) {
+    static func renderAsync(_ a: WorldAtlas, _ s: CampaignState, done: @escaping (MapLayer?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let img = render(a, s)
             DispatchQueue.main.async { done(img) }
@@ -232,11 +232,13 @@ struct WorldMapView: View {
 private struct MapCanvas: View {
     let atlas: WorldAtlas
     let state: CampaignState
-    let image: UIImage?
+    let image: MapLayer?
     let center: WPoint
     let k: CGFloat
     let level: Int
     let selected: Int?
+
+    static let labelFont = Font.system(size: 14, weight: .heavy, design: .rounded)
 
     static func screen(_ p: WPoint, center: WPoint, k: CGFloat, size: CGSize) -> CGPoint {
         CGPoint(x: size.width / 2 + CGFloat(p.x - center.x) * k, y: size.height / 2 + CGFloat(p.y - center.y) * k)
@@ -246,7 +248,7 @@ private struct MapCanvas: View {
         Canvas { ctx, size in
             func sp(_ p: WPoint) -> CGPoint { MapCanvas.screen(p, center: center, k: k, size: size) }
             // 底图
-            if let img = image {
+            if let img = image?.image {
                 let o = sp(WPoint(0, 0)), e = sp(WPoint(WorldAtlas.widthKm, WorldAtlas.heightKm))
                 ctx.draw(Image(uiImage: img).interpolation(.medium), in: CGRect(x: o.x, y: o.y, width: e.x - o.x, height: e.y - o.y))
             }
@@ -262,24 +264,14 @@ private struct MapCanvas: View {
                 front.move(to: sp(c.pos)); front.addLine(to: sp(atlas.cities[n].pos))
             } }
             ctx.stroke(front, with: .color(Color(red: 1, green: 0.85, blue: 0.4).opacity(0.55)), style: StrokeStyle(lineWidth: level == 0 ? 1.2 : 2, dash: [6, 4]))
-            // 国家名（世界档）
-            if level == 0 {
-                for co in atlas.countries where state.alive(co.id) {
-                    let mine = atlas.cities.filter { state.owner[$0.id] == co.id }
-                    guard !mine.isEmpty else { continue }
-                    let cx = mine.reduce(0.0) { $0 + $1.pos.x } / Double(mine.count), cy = mine.reduce(0.0) { $0 + $1.pos.y } / Double(mine.count)
-                    // 国名放在版图中心偏下一点，避开首都的星标
-                    let t = Text(L(co.zh, co.en)).font(.system(size: 14, weight: .heavy, design: .rounded)).foregroundStyle(.white)
-                    var q = sp(WPoint(cx, cy))
-                    let cap = sp(atlas.cities[co.capital].pos)
-                    if abs(cap.x - q.x) < 90 && abs(cap.y - q.y) < 34 { q.y = cap.y + 30 }
-                    // 贴边的国名往里挪，不被屏幕切掉
-                    let half = CGFloat(L(co.zh, co.en).count) * (L10n.isZh ? 7.5 : 4.2) + 8
-                    q.x = min(max(q.x, half), size.width - half)
+            // 国家名（世界档）：只画在本国领土看得见的那一块上，放不下就不画
+            if level == 0, let layer = image {
+                let cityPts = atlas.cities.map { sp($0.pos) }
+                for p in layer.labelSpots(atlas: atlas, state: state, center: center, k: k, size: size, cityPts: cityPts, measure: { ctx.resolve(Text($0).font(MapCanvas.labelFont)).measure(in: size) }) {
                     var shadow = ctx
                     shadow.opacity = 0.55
-                    shadow.draw(Text(L(co.zh, co.en)).font(.system(size: 14, weight: .heavy, design: .rounded)).foregroundStyle(.black), at: CGPoint(x: q.x + 1, y: q.y + 1.5))
-                    ctx.draw(t, at: q)
+                    shadow.draw(Text(p.text).font(MapCanvas.labelFont).foregroundStyle(.black), at: CGPoint(x: p.at.x + 1, y: p.at.y + 1.5))
+                    ctx.draw(Text(p.text).font(MapCanvas.labelFont).foregroundStyle(.white), at: p.at)
                 }
             }
             // 城市
@@ -478,5 +470,72 @@ private struct EndBanner: View {
         }
         .padding(28)
         .drawnGlass(RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+}
+
+// MARK: 版图底图 + 国名摆放
+
+/// 底图和每个格子归哪国（同一份 360×240 网格），国名据此只落在本国领土上。
+struct MapLayer {
+    let image: UIImage
+    let owner: [Int8]
+    let w: Int
+    let h: Int
+
+    struct Spot { let text: String; let at: CGPoint }
+
+    func ownerAt(_ x: Double, _ y: Double) -> Int {
+        let gx = Int(x / WorldAtlas.widthKm * Double(w)), gy = Int(y / WorldAtlas.heightKm * Double(h))
+        guard gx >= 0, gy >= 0, gx < w, gy < h else { return -1 }
+        return Int(owner[gy * w + gx])
+    }
+
+    /// 每个国家找一处：标签整块都压在本国可见领土上、不碰城市点，尽量靠近可见领土的中心。
+    func labelSpots(atlas: WorldAtlas, state: CampaignState, center: WPoint, k: CGFloat, size: CGSize,
+                    cityPts: [CGPoint], measure: (String) -> CGSize) -> [Spot] {
+        let kd = Double(k)
+        func world(_ p: CGPoint) -> (Double, Double) {
+            (center.x + Double(p.x - size.width / 2) / kd, center.y + Double(p.y - size.height / 2) / kd)
+        }
+        func own(_ p: CGPoint) -> Int { let q = world(p); return ownerAt(q.0, q.1) }
+        // 屏幕上每 6pt 取一个点，按国家归堆
+        let step: CGFloat = 6, margin: CGFloat = 10
+        let top: CGFloat = min(150, size.height * 0.3), bottom = size.height - 90   // 避开顶栏、提示条、比例尺和缩放按钮
+        var cells = [Int: [CGPoint]]()
+        var y = top
+        while y <= bottom {
+            var x = margin
+            while x <= size.width - margin {
+                let p = CGPoint(x: x, y: y), o = own(p)
+                if o >= 0 { cells[o, default: []].append(p) }
+                x += step
+            }
+            y += step
+        }
+        var out = [Spot]()
+        for co in atlas.countries where state.alive(co.id) {
+            guard let pts = cells[co.id], pts.count >= 12 else { continue }
+            let name = L(co.zh, co.en)
+            let sz = measure(name)
+            let hw = sz.width / 2 + 4, hh = sz.height / 2 + 2
+            let cx = pts.reduce(0) { $0 + $1.x } / CGFloat(pts.count), cy = pts.reduce(0) { $0 + $1.y } / CGFloat(pts.count)
+            let order = pts.sorted { hypot($0.x - cx, $0.y - cy) < hypot($1.x - cx, $1.y - cy) }
+            func fits(_ c: CGPoint) -> Bool {
+                guard c.x - hw >= margin, c.x + hw <= size.width - margin, c.y - hh >= top - 10, c.y + hh <= bottom + 10 else { return false }
+                // 标签四周和中线采样，全部都得是本国领土
+                for fx in stride(from: -1.0, through: 1.0, by: 0.25) {
+                    for fy in [-1.0, 0, 1.0] {
+                        if own(CGPoint(x: c.x + hw * CGFloat(fx), y: c.y + hh * CGFloat(fy))) != co.id { return false }
+                    }
+                }
+                // 不压城市点（留出星标和圈的位置）
+                for q in cityPts where abs(q.x - c.x) < hw + 9 && abs(q.y - c.y) < hh + 9 { return false }
+                // 不和已经放好的国名挤在一起
+                for o in out where abs(o.at.x - c.x) < hw + 40 && abs(o.at.y - c.y) < hh + 10 { return false }
+                return true
+            }
+            if let best = order.prefix(400).first(where: fits) { out.append(Spot(text: name, at: best)) }
+        }
+        return out
     }
 }
