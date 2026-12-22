@@ -12,6 +12,36 @@ let quick = args.contains("quick")
 struct Job { let mine: Faction; let theirs: Faction; let diff: Difficulty; let autopilot: Bool; let seed: UInt64 }
 struct Result { let job: Job; let win: Bool; let draw: Bool; let time: Double; let timeout: Bool; let wall: Double }
 
+// 单局追踪：autopilot-sim trace [托管阵营] [对手阵营] [种子]
+if args.count > 1 && args[1] == "trace" {
+    let a = Faction(rawValue: Int(args.count > 2 ? args[2] : "0") ?? 0) ?? .bastion
+    let b = Faction(rawValue: Int(args.count > 3 ? args[3] : "1") ?? 1) ?? .tide
+    let sd = UInt64(args.count > 4 ? args[4] : "7") ?? 7
+    var setup = MatchSetup(seed: sd, factions: [a, b])
+    setup.maxTime = 30 * 60
+    let m = Match(setup: setup, humanId: nil, difficulties: [0: .veteran, 1: .veteran])
+    m.setAutopilot(.full, for: 0)
+    let w = m.world
+    let t0 = Date()
+    var nextPrint = 0.0
+    while !w.over {
+        m.step()
+        if w.time >= nextPrint {
+            nextPrint += 60
+            for p in w.players {
+                let us = w.unitsOf(p.id)
+                let army = us.filter { $0.isCombat }.reduce(0) { $0 + $1.value }
+                let harv = us.filter { $0.def.role == .harvester }.count
+                let bs = w.buildingsOf(p.id).map { "\($0.def.kind)" }.joined(separator: ",")
+                print("t=\(Int(w.time)) p\(p.id) \(p.faction.zh) $\(Int(p.money)) earned=\(Int(p.earned)) power=\(p.powerDrain)/\(p.powerSupply) army=\(army) units=\(us.count) harv=\(harv) heat=\(Int(p.heat)) kills=\(p.kills) losses=\(p.losses) | \(bs)")
+            }
+            print("   ticks=\(w.tick) wall=\(String(format: "%.1f", Date().timeIntervalSince(t0)))s")
+        }
+    }
+    print("== 结果：胜方 \(w.winnerTeam.map { "p\($0)" } ?? "无") 用时 \(Int(w.time)) 秒，墙钟 \(String(format: "%.1f", Date().timeIntervalSince(t0))) 秒")
+    exit(0)
+}
+
 var jobs: [Job] = []
 let diffs: [Difficulty] = quick ? [.veteran] : [.normal, .veteran, .brutal]
 var seed: UInt64 = 1000

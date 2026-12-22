@@ -15,6 +15,9 @@ on:
       quick:
         description: "只跑对老练（快速检查）"
         default: "false"
+      trace:
+        description: "只跑一局并打印每分钟状态（例如 0 1 7：托管阵营 对手阵营 种子）"
+        default: ""
 
 jobs:
   sim:
@@ -35,6 +38,7 @@ jobs:
           ARGS="${{ inputs.games || '3' }}"
           if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.quick }}" = "true" ]; then ARGS="$ARGS quick"; fi
           set +e
+          if [ -n "${{ inputs.trace }}" ]; then ./autopilot-sim trace ${{ inputs.trace }} 2>&1 | tee sim.txt; grep "^==" sim.txt | while read -r l; do echo "::notice title=trace::$l"; done; exit 0; fi
           ./autopilot-sim $ARGS 2>&1 | tee sim.txt
           CODE=${PIPESTATUS[0]}
           cat autopilot-summary.md >> "$GITHUB_STEP_SUMMARY" || true
