@@ -188,7 +188,7 @@ public final class GameMap {
             }
         }
         // 三处浅滩（陆地单位能过的地方）：沿垂直于河的方向整条切过去，不管河怎么弯都能连通
-        let fords: [Double] = style.fords <= 1 ? [0.5] : (0..<style.fords).map { 0.15 + 0.7 * Double($0) / Double(style.fords - 1) }
+        let fords: [Double] = style.fords <= 1 ? [0.5] : (0..<style.fords).map { 0.25 + 0.5 * Double($0) / Double(style.fords - 1) }
         for f in fords where style.river > 0 {
             let cx = Int(Double(w) * f), cy = h - 1 - cx
             for k in -10...10 {

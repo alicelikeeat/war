@@ -21,6 +21,9 @@ on:
       trace:
         description: "只跑一局并打印每分钟状态（例如 0 1 7：托管阵营 对手阵营 种子）"
         default: ""
+      map:
+        description: "地图玩法：classic / infinite / city"
+        default: "classic"
 
 jobs:
   sim:
@@ -37,6 +40,7 @@ jobs:
       - name: Run
         env:
           AI_VARIANT: ${{ inputs.variant }}
+          MAP_MODE: ${{ inputs.map || 'classic' }}
         run: |
           nproc
           # 推送时快速跑（只对老练）；手动触发可以跑全部难度
