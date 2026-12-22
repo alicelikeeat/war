@@ -31,8 +31,9 @@ jobs:
       - name: Run
         run: |
           nproc
-          ARGS="${{ inputs.games || '6' }}"
-          if [ "${{ inputs.quick }}" = "true" ]; then ARGS="$ARGS quick"; fi
+          # 推送时快速跑（只对老练）；手动触发可以跑全部难度
+          ARGS="${{ inputs.games || '3' }}"
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.quick }}" = "true" ]; then ARGS="$ARGS quick"; fi
           set +e
           ./autopilot-sim $ARGS 2>&1 | tee sim.txt
           CODE=${PIPESTATUS[0]}

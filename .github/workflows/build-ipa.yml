@@ -37,7 +37,13 @@ jobs:
           if [ "$MAJOR" -lt 26 ]; then echo "::error::需要 Xcode 26 才能编译 Liquid Glass"; exit 1; fi
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          # 直接下载发布包比 brew 快很多；失败再退回 brew
+          if curl -sSfL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip; then
+            unzip -q /tmp/xcodegen.zip -d /tmp/xcg && sudo cp -R /tmp/xcg/xcodegen/* /usr/local/ 2>/dev/null || true
+          fi
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate

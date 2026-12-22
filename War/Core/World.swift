@@ -35,6 +35,7 @@ public final class World {
     private var buckets: [[Unit]] = []
     private var visCircles: [Int: [(Int, Int)]] = [:]
     private var firstBlood = false
+    private var bcount: [[Int]] = []
 
     public init(setup: MatchSetup) {
         self.setup = setup
@@ -44,6 +45,7 @@ public final class World {
         bucketsW = (map.width + bucketSize - 1) / bucketSize
         buckets = Array(repeating: [], count: bucketsW * bucketsW)
         for i in 0..<(map.width * map.height) where map.oreMax[i] > 0 { oreCells.append(i) }
+        bcount = Array(repeating: Array(repeating: 0, count: BuildingKind.allCases.count), count: setup.factions.count)
         for (i, f) in setup.factions.enumerated() {
             let p = Player(id: i, team: i, faction: f, money: setup.startMoney, cells: map.width * map.height)
             players.append(p)
@@ -62,8 +64,8 @@ public final class World {
     public func enemies(of p: Int, _ q: Int) -> Bool { players[p].team != players[q].team }
     public func unitsOf(_ p: Int) -> [Unit] { units.filter { $0.owner == p && $0.alive } }
     public func buildingsOf(_ p: Int) -> [Building] { buildings.filter { $0.owner == p && $0.alive } }
-    public func has(_ p: Int, _ k: BuildingKind) -> Bool { buildings.contains { $0.owner == p && $0.def.kind == k && $0.alive } }
-    public func count(_ p: Int, _ k: BuildingKind) -> Int { buildings.reduce(0) { $0 + (($1.owner == p && $1.def.kind == k && $1.alive) ? 1 : 0) } }
+    public func has(_ p: Int, _ k: BuildingKind) -> Bool { bcount[p][k.rawValue] > 0 }
+    public func count(_ p: Int, _ k: BuildingKind) -> Int { bcount[p][k.rawValue] }
     public func commander(of p: Int) -> Unit? { unitById[players[p].commanderId].flatMap { $0.alive ? $0 : nil } }
 
     public func isVisible(_ pos: Vec2, to p: Int) -> Bool {
@@ -287,6 +289,7 @@ public final class World {
         nextId += 1
         buildings.append(b)
         buildingById[b.id] = b
+        bcount[p][kind.rawValue] += 1
         for dx in 0..<d.size { for dy in 0..<d.size {
             if map.inBounds(origin.x + dx, origin.y + dy) { map.occupant[map.idx(origin.x + dx, origin.y + dy)] = b.id }
         } }
@@ -551,12 +554,14 @@ public final class World {
     }
 
     private func auraBonus(for u: Unit) -> Double {
+        guard auraCount[u.owner] > 0 else { return 1 }
         var best = 0.0
-        for o in nearbyUnits(u.pos, 4) where o.owner == u.owner && o.def.aura > 0 && o.alive && o.pos.dist(u.pos) <= 4 && o.id != u.id {
-            best = max(best, o.def.aura)
+        forNearby(u.pos, 4) { o in
+            if o.owner == u.owner && o.def.aura > 0 && o.alive && o.id != u.id && o.pos.dist(u.pos) <= 4 { best = max(best, o.def.aura) }
         }
         return 1 + best
     }
+    private var auraCount: [Int] = [0, 0, 0, 0, 0, 0, 0, 0]
 
     private func hit(_ w: Weapon, mult: Double, attacker: Unit?, attackerOwner p: Int, targetId: Int, at pos: Vec2) {
         if w.splash > 0 {
@@ -628,9 +633,10 @@ public final class World {
     private func acquire(_ u: Unit, radius: Double, w: Weapon) -> Int {
         var best = -1
         var bestScore = Double.infinity
-        for t in nearbyUnits(u.pos, radius) where t.alive && enemies(of: t.owner, u.owner) {
+        forNearby(u.pos, radius) { t in
+            guard t.alive && enemies(of: t.owner, u.owner) else { return }
             let d = t.pos.dist(u.pos)
-            guard d <= radius, targetable(t, by: u.owner) else { continue }
+            guard d <= radius, targetable(t, by: u.owner) else { return }
             // 克制目标优先，残血优先
             let eff = w.vs[t.def.armor.rawValue]
             let score = d - eff * 2 + (t.hp / t.maxHp) * 1.0 + (t.def.role == .decoy ? 0 : 0)
@@ -672,7 +678,8 @@ public final class World {
             var v = u.vel
             // 分离：避免挤成一团
             var push = Vec2.zero
-            for o in nearbyUnits(u.pos, 1.2) where o.id != u.id && o.alive {
+            forNearby(u.pos, 1.2) { o in
+                guard o.id != u.id && o.alive else { return }
                 let minD = u.def.radius + o.def.radius
                 let diff = u.pos - o.pos
                 let dsq = diff.lengthSq
@@ -821,6 +828,7 @@ public final class World {
         if buildings.contains(where: { !$0.alive }) {
             for b in buildings where !b.alive {
                 buildingById.removeValue(forKey: b.id)
+                bcount[b.owner][b.def.kind.rawValue] -= 1
                 for dx in 0..<b.def.size { for dy in 0..<b.def.size {
                     let x = b.origin.x + dx, y = b.origin.y + dy
                     if map.inBounds(x, y) && map.occupant[map.idx(x, y)] == b.id { map.occupant[map.idx(x, y)] = -1 }
@@ -909,11 +917,20 @@ public final class World {
 
     private func rebuildBuckets() {
         for i in 0..<buckets.count { buckets[i].removeAll(keepingCapacity: true) }
+        for i in 0..<auraCount.count { auraCount[i] = 0 }
         for u in units where u.alive {
+            if u.def.aura > 0 && u.owner < auraCount.count { auraCount[u.owner] += 1 }
             let bx = clamp(Int(u.pos.x) / bucketSize, 0, bucketsW - 1)
             let by = clamp(Int(u.pos.y) / bucketSize, 0, bucketsW - 1)
             buckets[by * bucketsW + bx].append(u)
         }
+    }
+
+    /// 半径 r 内（粗筛）的单位，不分配数组
+    @inline(__always) public func forNearby(_ p: Vec2, _ r: Double, _ body: (Unit) -> Void) {
+        let x0 = clamp(Int(p.x - r) / bucketSize, 0, bucketsW - 1), x1 = clamp(Int(p.x + r) / bucketSize, 0, bucketsW - 1)
+        let y0 = clamp(Int(p.y - r) / bucketSize, 0, bucketsW - 1), y1 = clamp(Int(p.y + r) / bucketSize, 0, bucketsW - 1)
+        for by in y0...y1 { for bx in x0...x1 { for u in buckets[by * bucketsW + bx] { body(u) } } }
     }
 
     /// 半径 r 内（粗筛）的单位

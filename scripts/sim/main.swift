@@ -29,6 +29,7 @@ for a in Faction.allCases { for b in Faction.allCases { for _ in 0..<max(2, perC
 
 var results = [Result?](repeating: nil, count: jobs.count)
 let lock = NSLock()
+var done = 0
 let started = Date()
 
 DispatchQueue.concurrentPerform(iterations: jobs.count) { i in
@@ -45,7 +46,10 @@ DispatchQueue.concurrentPerform(iterations: jobs.count) { i in
     if j.autopilot { m.setAutopilot(.full, for: me) }
     let winner = m.runToEnd()
     let r = Result(job: j, win: winner == me, draw: winner == nil, time: m.world.time, timeout: m.world.time >= setup.maxTime - 1, wall: Date().timeIntervalSince(t0))
-    lock.lock(); results[i] = r; lock.unlock()
+    lock.lock(); results[i] = r; done += 1
+    print("[\(done)/\(jobs.count)] \(j.autopilot ? "托管" : "老练")-\(j.mine.zh) vs \(j.diff.zh)-\(j.theirs.zh): \(r.win ? "胜" : (r.draw ? "平" : "负")) \(Int(r.time))s 用时 \(String(format: "%.1f", r.wall))s")
+    fflush(stdout)
+    lock.unlock()
 }
 
 let all = results.compactMap { $0 }
