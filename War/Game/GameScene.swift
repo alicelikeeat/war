@@ -387,7 +387,8 @@ final class UnitNode: SKSpriteNode {
         self.init(texture: frames[0], bank: bank, unit: unit, cs: cs)
         self.frames = frames
         hasFrames = true
-        size = frames[0].size()
+        let fs = frames[0].size()
+        size = CGSize(width: fs.width * 1.2, height: fs.height * 1.2)   // 小屏上稍微放大，更好认
         let r = CGFloat(unit.def.radius) * cs
         teamDisc.texture = bank.teamDisc
         teamDisc.size = CGSize(width: r * 2.5, height: r * 2.5 * 0.78)
@@ -485,7 +486,7 @@ final class BuildingNode: SKSpriteNode {
         mark.size = CGSize(width: size * 0.98, height: size * 0.98)
         mark.color = friend ? TextureBank.friendTint : TextureBank.foeTint
         mark.colorBlendFactor = 1
-        mark.alpha = friend ? 0.6 : 0.85
+        mark.alpha = friend ? 0.4 : 0.7
         mark.zPosition = 1
         addChild(mark)
     }
