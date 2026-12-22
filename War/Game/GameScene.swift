@@ -396,7 +396,7 @@ final class GameScene: SKScene {
                     let x = effectNode()
                     x.configureAnim(at: b, radius: max(cs * 0.7, CGFloat(splash) * cs * 1.2), frames: bank.boomFrames, life: 0.45, delay: flight)
                     effects.append(x)
-                    if rich { addScorch(at: b, radius: max(cs * 0.6, CGFloat(splash) * cs * 0.9)) }
+                    if rich { addScorch(at: b, radius: min(cs * 1.4, max(cs * 0.5, CGFloat(splash) * cs * 0.6))) }
                 } else if rich && !small {
                     let x = effectNode()
                     x.configureBurst(at: b, radius: cs * 0.35, color: .white, texture: bank.spark, life: 0.18, delay: flight)
@@ -422,7 +422,7 @@ final class GameScene: SKScene {
                         }
                     }
                 }
-                if rich { addScorch(at: p, radius: building ? r * 0.9 : r * 0.6) }
+                if rich { addScorch(at: p, radius: building ? r * 0.6 : min(cs * 0.9, r * 0.5)) }
             case let .skill(_, pos, radius, _, ult):
                 let n = effectNode()
                 n.configureRing(at: scenePoint(pos), radius: CGFloat(max(radius, ult ? 8 : 3)) * cs, color: ult ? UIColor(red: 1, green: 0.85, blue: 0.4, alpha: 1) : UIColor(white: 1, alpha: 1), texture: bank.shock, life: ult ? 1.0 : 0.6)
@@ -445,7 +445,7 @@ final class GameScene: SKScene {
 
     private func demoEffects(_ dt: Double) {
         demoTimer += dt
-        guard demoTimer >= 0.12 else { return }
+        guard demoTimer >= 0.1 else { return }
         demoTimer = 0
         demoTick += 1
         let c = worldPoint(cam.position)
@@ -456,8 +456,9 @@ final class GameScene: SKScene {
         let roles: [UnitRole] = [.infantry, .tank, .artillery, .antiArmor]
         let role = roles[demoTick % roles.count]
         session.pendingEffects.append(SimEvent(time: 0, kind: .shot(from: a, to: b, faction: f, splash: role == .artillery ? 1.5 : 0, role: role)))
-        if demoTick % 9 == 0 {
-            session.pendingEffects.append(SimEvent(time: 0, kind: .death(pos: Vec2(c.x + sin(t) * 4, c.y + cos(t) * 3), building: demoTick % 27 == 0, size: 2, faction: f)))
+        if demoTick % 3 == 0 {
+            let big = demoTick % 30 == 0
+            session.pendingEffects.append(SimEvent(time: 0, kind: .death(pos: Vec2(c.x + sin(t) * 4, c.y + cos(t * 0.7) * 3), building: big, size: big ? 2 : 0.5, faction: f)))
         }
     }
 
@@ -485,14 +486,14 @@ final class GameScene: SKScene {
         n.position = p
         n.size = CGSize(width: radius * 2, height: radius * 2 * 0.8)
         n.zRotation = CGFloat.random(in: 0..<(2 * .pi))
-        n.alpha = 0.85; n.isHidden = false
+        n.alpha = 0.6; n.isHidden = false
     }
 
     private func tickScorches(_ dt: Double) {
         for i in scorches.indices where !scorches[i].isHidden {
             scorchAge[i] += dt
             let t = scorchAge[i]
-            if t > 9 { scorches[i].isHidden = true } else if t > 5 { scorches[i].alpha = CGFloat(0.85 * (9 - t) / 4) }
+            if t > 9 { scorches[i].isHidden = true } else if t > 5 { scorches[i].alpha = CGFloat(0.6 * (9 - t) / 4) }
         }
     }
 
