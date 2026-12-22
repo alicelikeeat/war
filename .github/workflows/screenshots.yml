@@ -1,0 +1,75 @@
+name: 模拟器截图
+
+# 在 iOS 模拟器里跑一遍：菜单（竖屏）、全托管对局（竖屏 + 横屏），截图推到 ci-screenshots 分支。
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner"
+        default: macos-15-intel
+
+permissions:
+  contents: write
+
+jobs:
+  shots:
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: |
+          if curl -sSfL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip; then
+            unzip -q /tmp/xcodegen.zip -d /tmp/xcg && sudo cp -R /tmp/xcg/xcodegen/* /usr/local/ 2>/dev/null || true
+          fi
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project War.xcodeproj -scheme War -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim-build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Debug-iphonesimulator/War.app
+      - name: Boot simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          c=[(r,x) for r,l in d.items() if 'iOS' in r for x in l if 'iPhone' in x['name']]
+          c.sort(key=lambda t:(t[0], 'Pro Max' in t[1]['name'], 'Pro' in t[1]['name']))
+          print(c[-1][1]['udid']); print(c[-1][1]['name'], file=sys.stderr)")
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/War.app
+      - name: Screenshots
+        run: |
+          mkdir -p shots
+          xcrun simctl launch "$UDID" com.alicelikeeat.war; sleep 12
+          xcrun simctl io "$UDID" screenshot shots/1-menu-portrait.png
+          xcrun simctl terminate "$UDID" com.alicelikeeat.war
+          xcrun simctl launch "$UDID" com.alicelikeeat.war -autostart; sleep 50
+          xcrun simctl io "$UDID" screenshot shots/2-game-portrait.png
+          sleep 60
+          xcrun simctl io "$UDID" screenshot shots/3-game-portrait-later.png
+          xcrun simctl terminate "$UDID" com.alicelikeeat.war
+          xcrun simctl launch "$UDID" com.alicelikeeat.war -autostart -landscape; sleep 80
+          xcrun simctl io "$UDID" screenshot shots/4-game-landscape.png
+          xcrun simctl terminate "$UDID" com.alicelikeeat.war
+          xcrun simctl launch "$UDID" com.alicelikeeat.war -landscape; sleep 12
+          xcrun simctl io "$UDID" screenshot shots/5-menu-landscape.png
+          ls -la shots
+          # 崩溃日志
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i war || true
+      - name: Push screenshots
+        run: |
+          cd shots
+          git init -q && git checkout -q -b ci-screenshots
+          git config user.name "ci"; git config user.email "ci@users.noreply.github.com"
+          git add . && git commit -qm "screenshots ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-screenshots
