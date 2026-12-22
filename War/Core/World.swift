@@ -644,6 +644,11 @@ public final class World {
             guard t.alive && enemies(of: t.owner, u.owner) else { return }
             let d = t.pos.dist(u.pos)
             guard d <= radius, targetable(t, by: u.owner) else { return }
+            // 够不着又打不到的（比如待在水里的两栖单位）不追
+            if d > w.range + t.def.radius {
+                let c = map.cellOf(t.pos)
+                if !map.passable(c.x, c.y, u.def.moveClass) && map.terrain[map.idx(c.x, c.y)] != .sand { return }
+            }
             // 克制目标优先，残血优先
             let eff = w.vs[t.def.armor.rawValue]
             let score = d - eff * 2 + (t.hp / t.maxHp) * 1.0 + (t.def.role == .decoy ? 0 : 0)
@@ -667,7 +672,7 @@ public final class World {
         var dir: Vec2
         if d < 1.6 {
             dir = (target - u.pos).normalized
-        } else if let f = pathing.field(to: map.cellOf(target), mc), let fd = f.direction(at: u.pos, map: map) {
+        } else if let f = pathing.field(to: map.cellOf(target), mc) ?? pathing.cached(to: map.cellOf(u.goal), mc), let fd = f.direction(at: u.pos, map: map) {
             dir = fd
             // 进入目标格附近后直接朝目标
             if f.cost[map.idx(map.cellOf(u.pos).x, map.cellOf(u.pos).y)] < 1.5 { dir = (target - u.pos).normalized }
@@ -701,6 +706,21 @@ public final class World {
             if v.lengthSq < 1e-6 { continue }
             let maxSpeed = max(u.def.speed, 0.8) * 1.3
             if v.length > maxSpeed { v = v.normalized * maxSpeed }
+            let before = u.pos
+            defer {
+                if u.vel.lengthSq > 0.01 && u.pos.distSq(before) < 1e-6 {
+                    u.stuckTicks += 1
+                    // 卡住 2 秒：放弃当前目标，往旁边挪一下
+                    if u.stuckTicks > 30 {
+                        u.stuckTicks = 0
+                        u.targetId = -1
+                        u.retargetAt = time + 2
+                        let here = map.cellOf(u.pos)
+                        let side = nearestPassable(Cell(here.x + (u.id % 3) - 1, here.y + (u.id / 3 % 3) - 1), u.def.moveClass)
+                        if map.passable(side.x, side.y, u.def.moveClass) && side.center.dist(u.pos) < 2.5 { u.pos = u.pos + (side.center - u.pos) * 0.3 }
+                    }
+                } else { u.stuckTicks = 0 }
+            }
             let np = u.pos + v * dt
             let mc = u.def.moveClass
             let c = map.cellOf(np)

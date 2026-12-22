@@ -40,12 +40,18 @@ public final class Pathing {
     private var cache: [Int: FlowField] = [:]   // key = goal * 4 + moveClass
     private var clock = 0
     public var computedThisTick = 0
-    public var budgetPerTick = 6
+    public var budgetPerTick = 12
     public var totalComputed = 0
 
     init(map: GameMap) { self.map = map }
 
     func tick() { clock += 1; computedThisTick = 0 }
+
+    func cached(to goal: Cell, _ mc: MoveClass) -> FlowField? {
+        let key = map.idx(goal.x, goal.y) * 4 + mc.rawValue
+        if let f = cache[key], f.version == map.version { f.lastUsed = clock; return f }
+        return nil
+    }
 
     /// 取（或计算）通往 goal 的流场。预算用完时返回 nil，单位这一帧直线走。
     func field(to goal: Cell, _ mc: MoveClass) -> FlowField? {
@@ -57,7 +63,7 @@ public final class Pathing {
         totalComputed += 1
         let f = compute(goal: goal, mc)
         f.lastUsed = clock
-        if cache.count >= 48 {
+        if cache.count >= 96 {
             // 丢掉最久没用的
             if let old = cache.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key { cache.removeValue(forKey: old) }
         }
