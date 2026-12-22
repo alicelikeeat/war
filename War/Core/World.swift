@@ -34,6 +34,9 @@ public final class World {
     // 空间哈希：4×4 格一个桶
     private let bucketSize = 4
     private var bucketsW = 0
+    private var bucketsH = 0
+    private var bucketOx = 0, bucketOy = 0
+    private var visLists: [[Int]] = []
     private var buckets: [[Unit]] = []
     private var usedBuckets: [Int] = []
     private var visCircles: [Int: [(Int, Int)]] = [:]
@@ -45,8 +48,7 @@ public final class World {
         map = setup.mode == .infinite ? GameMap.generateInfinite(seed: setup.seed) : GameMap.generate(seed: setup.seed, style: setup.style)
         rng = RNG(seed: setup.seed ^ 0xA5A5_5A5A)
         pathing = Pathing(map: map)
-        bucketsW = (max(map.worldW, map.worldH) + bucketSize - 1) / bucketSize
-        buckets = Array(repeating: [], count: bucketsW * bucketsW)
+        resizeBuckets()
         for i in 0..<map.cellCount where map.oreMax[i] > 0 { oreCells.append(i) }
         bcount = Array(repeating: Array(repeating: 0, count: BuildingKind.allCases.count), count: setup.factions.count)
         for (i, f) in setup.factions.enumerated() {
@@ -57,9 +59,21 @@ public final class World {
             spawnCommander(player: i, near: hq)
             // 开局送一辆采砂车之外不送别的；先给一点视野
         }
+        visLists = Array(repeating: [], count: players.count)
         updatePower()
         updateVisibility()
     }
+
+    /// 空间哈希的桶跟着已生成区域走（4×4 格一个桶）
+    private func resizeBuckets() {
+        bucketOx = map.ox; bucketOy = map.oy
+        bucketsW = (map.width + bucketSize - 1) / bucketSize
+        bucketsH = (map.height + bucketSize - 1) / bucketSize
+        buckets = Array(repeating: [], count: bucketsW * bucketsH)
+        usedBuckets.removeAll()
+    }
+    @inline(__always) private func bx(_ x: Double) -> Int { clamp((Int(x) - bucketOx) / bucketSize, 0, bucketsW - 1) }
+    @inline(__always) private func by(_ y: Double) -> Int { clamp((Int(y) - bucketOy) / bucketSize, 0, bucketsH - 1) }
 
     // MARK: 查询
 
@@ -685,7 +699,7 @@ public final class World {
         } else if let f = pathing.field(to: map.cellOf(target), mc) ?? pathing.cached(to: map.cellOf(u.goal), mc), let fd = f.direction(at: u.pos, map: map) {
             dir = fd
             // 进入目标格附近后直接朝目标
-            if f.cost[map.idx(map.cellOf(u.pos).x, map.cellOf(u.pos).y)] < 1.5 { dir = (target - u.pos).normalized }
+            if f.costAt(map.cellOf(u.pos).x, map.cellOf(u.pos).y) < 1.5 { dir = (target - u.pos).normalized }
         } else {
             dir = (target - u.pos).normalized
         }
@@ -886,14 +900,19 @@ public final class World {
     }
 
     public func updateVisibility() {
+        // 只把上一轮看见的格子降回"探索过"，不扫整张图（无尽地图可以很大）
         for p in players {
-            for i in 0..<p.visibility.count where p.visibility[i] == 2 { p.visibility[i] = 1 }
+            for i in visLists[p.id] { p.visibility[i] = 1 }
+            visLists[p.id].removeAll(keepingCapacity: true)
         }
         func mark(_ p: Player, _ pos: Vec2, _ sight: Double) {
             let c = map.cellOf(pos)
             for (dx, dy) in circle(Int(sight.rounded())) {
                 let x = c.x + dx, y = c.y + dy
-                if map.inBounds(x, y) { p.visibility[map.idx(x, y)] = 2 }
+                if map.inBounds(x, y) {
+                    let i = map.idx(x, y)
+                    if p.visibility[i] != 2 { p.visibility[i] = 2; visLists[p.id].append(i) }
+                }
             }
         }
         for u in units where u.alive { mark(players[u.owner], u.pos, u.def.sight) }
@@ -972,10 +991,11 @@ public final class World {
             var v = [UInt8](repeating: 0, count: map.cellCount)
             for i in 0..<oldCount where p.visibility[i] != 0 { v[remap(i)] = p.visibility[i] }
             p.visibility = v
+            visLists[p.id] = visLists[p.id].map(remap)
         }
         for u in units where u.oreCell >= 0 { u.oreCell = remap(u.oreCell) }
-        oreCells.removeAll(keepingCapacity: true)
-        for i in 0..<map.cellCount where map.oreMax[i] > 0 { oreCells.append(i) }
+        oreCells = oreCells.map(remap) + map.lastNewOre
+        resizeBuckets()
         emit(.mapGrew)
     }
 
@@ -985,9 +1005,7 @@ public final class World {
         for i in 0..<auraCount.count { auraCount[i] = 0 }
         for u in units where u.alive {
             if u.def.aura > 0 && u.owner < auraCount.count { auraCount[u.owner] += 1 }
-            let bx = clamp(Int(u.pos.x) / bucketSize, 0, bucketsW - 1)
-            let by = clamp(Int(u.pos.y) / bucketSize, 0, bucketsW - 1)
-            let bi = by * bucketsW + bx
+            let bi = by(u.pos.y) * bucketsW + bx(u.pos.x)
             if buckets[bi].isEmpty { usedBuckets.append(bi) }
             buckets[bi].append(u)
         }
@@ -995,15 +1013,15 @@ public final class World {
 
     /// 半径 r 内（粗筛）的单位，不分配数组
     @inline(__always) public func forNearby(_ p: Vec2, _ r: Double, _ body: (Unit) -> Void) {
-        let x0 = clamp(Int(p.x - r) / bucketSize, 0, bucketsW - 1), x1 = clamp(Int(p.x + r) / bucketSize, 0, bucketsW - 1)
-        let y0 = clamp(Int(p.y - r) / bucketSize, 0, bucketsW - 1), y1 = clamp(Int(p.y + r) / bucketSize, 0, bucketsW - 1)
+        let x0 = bx(p.x - r), x1 = bx(p.x + r)
+        let y0 = by(p.y - r), y1 = by(p.y + r)
         for by in y0...y1 { for bx in x0...x1 { for u in buckets[by * bucketsW + bx] where u.hp > 0 { body(u) } } }
     }
 
     /// 半径 r 内（粗筛）的单位
     public func nearbyUnits(_ p: Vec2, _ r: Double) -> [Unit] {
-        let x0 = clamp(Int(p.x - r) / bucketSize, 0, bucketsW - 1), x1 = clamp(Int(p.x + r) / bucketSize, 0, bucketsW - 1)
-        let y0 = clamp(Int(p.y - r) / bucketSize, 0, bucketsW - 1), y1 = clamp(Int(p.y + r) / bucketSize, 0, bucketsW - 1)
+        let x0 = bx(p.x - r), x1 = bx(p.x + r)
+        let y0 = by(p.y - r), y1 = by(p.y + r)
         var out: [Unit] = []
         // 只返回活着的：桶在每次模拟开始时重建，清理后死掉的单位不能被技能"治活"
         for by in y0...y1 { for bx in x0...x1 { for u in buckets[by * bucketsW + bx] where u.hp > 0 { out.append(u) } } }

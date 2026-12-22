@@ -5,19 +5,27 @@ public final class FlowField {
     public let goal: Int
     public let moveClass: MoveClass
     public let version: Int
-    /// 每格到目标的代价，Double.infinity = 不可达
+    /// 窗口内每格到目标的代价，infinity = 不可达；窗口外一律不可达
     public var cost: [Float]
+    public let wx0: Int, wy0: Int, ww: Int, wh: Int
     public var lastUsed = 0
 
-    init(goal: Int, moveClass: MoveClass, version: Int, count: Int) {
+    init(goal: Int, moveClass: MoveClass, version: Int, wx0: Int, wy0: Int, ww: Int, wh: Int) {
         self.goal = goal; self.moveClass = moveClass; self.version = version
-        cost = Array(repeating: .infinity, count: count)
+        self.wx0 = wx0; self.wy0 = wy0; self.ww = ww; self.wh = wh
+        cost = Array(repeating: .infinity, count: ww * wh)
     }
+
+    @inline(__always) func li(_ x: Int, _ y: Int) -> Int? {
+        let lx = x - wx0, ly = y - wy0
+        return (lx >= 0 && ly >= 0 && lx < ww && ly < wh) ? ly * ww + lx : nil
+    }
+    @inline(__always) public func costAt(_ x: Int, _ y: Int) -> Float { li(x, y).map { cost[$0] } ?? .infinity }
 
     /// 在 p 所在格子里，朝代价最低的邻格走的方向。
     public func direction(at p: Vec2, map: GameMap) -> Vec2? {
         let c = map.cellOf(p)
-        let here = cost[map.idx(c.x, c.y)]
+        let here = costAt(c.x, c.y)
         var best = here
         var bestDir: Vec2? = nil
         for (dx, dy) in Pathing.dirs8 {
@@ -27,7 +35,7 @@ public final class FlowField {
                 // 不切角
                 if !map.passable(c.x + dx, c.y, moveClass) || !map.passable(c.x, c.y + dy, moveClass) { continue }
             }
-            let v = cost[map.idx(nx, ny)]
+            let v = costAt(nx, ny)
             if v < best { best = v; bestDir = Vec2(Double(nx) + 0.5, Double(ny) + 0.5) - p }
         }
         return bestDir?.normalized
@@ -73,41 +81,41 @@ public final class Pathing {
     }
 
     private func compute(goal: Cell, _ mc: MoveClass) -> FlowField {
+        // 大地图（无尽模式）只在目标周围一个窗口里算，窗口外的单位先直线靠近
         let n = map.cellCount
-        let f = FlowField(goal: map.idx(goal.x, goal.y), moveClass: mc, version: map.version, count: n)
+        let big = n > 140 * 140
+        let wx0 = big ? max(map.ox, goal.x - Pathing.window) : map.ox
+        let wy0 = big ? max(map.oy, goal.y - Pathing.window) : map.oy
+        let wx1 = big ? min(map.ox + map.width, goal.x + Pathing.window + 1) : map.ox + map.width
+        let wy1 = big ? min(map.oy + map.height, goal.y + Pathing.window + 1) : map.oy + map.height
+        let f = FlowField(goal: map.idx(goal.x, goal.y), moveClass: mc, version: map.version, wx0: wx0, wy0: wy0, ww: wx1 - wx0, wh: wy1 - wy0)
         // 目标格不可走（建筑、岩石）时，以它周围一圈可走格为起点
         var seeds: [Int] = []
-        if map.passable(goal.x, goal.y, mc) {
-            seeds = [map.idx(goal.x, goal.y)]
+        if map.passable(goal.x, goal.y, mc), let g = f.li(goal.x, goal.y) {
+            seeds = [g]
         } else {
             var r = 1
             while seeds.isEmpty && r < 12 {
                 for dx in -r...r { for dy in -r...r where abs(dx) == r || abs(dy) == r {
-                    if map.passable(goal.x + dx, goal.y + dy, mc) { seeds.append(map.idx(goal.x + dx, goal.y + dy)) }
+                    if map.passable(goal.x + dx, goal.y + dy, mc), let s = f.li(goal.x + dx, goal.y + dy) { seeds.append(s) }
                 } }
                 r += 1
             }
         }
         var heap = MinHeap()
         for s in seeds { f.cost[s] = 0; heap.push(0, s) }
-        // 大地图（无尽模式）只在目标周围一个窗口里算，窗口外的单位先直线靠近
-        let big = n > 140 * 140
-        let wx0 = goal.x - Pathing.window, wx1 = goal.x + Pathing.window
-        let wy0 = goal.y - Pathing.window, wy1 = goal.y + Pathing.window
+        let ww = f.ww
         while let top = heap.pop() {
             let (c, i) = top
             if c > f.cost[i] { continue }
-            let here = map.cellAt(i)
-            let x = here.x, y = here.y
+            let x = wx0 + i % ww, y = wy0 + i / ww
             for (dx, dy) in Pathing.dirs8 {
                 let nx = x + dx, ny = y + dy
-                if big && (nx < wx0 || nx > wx1 || ny < wy0 || ny > wy1) { continue }
-                guard map.passable(nx, ny, mc) else { continue }
+                guard let ni = f.li(nx, ny), map.passable(nx, ny, mc) else { continue }
                 let diag = dx != 0 && dy != 0
                 if diag && (!map.passable(x + dx, y, mc) || !map.passable(x, y + dy, mc)) { continue }
                 var step: Float = diag ? 1.414 : 1
                 if map.terrain[map.idx(nx, ny)] == .shallow { step *= 1.3 }
-                let ni = map.idx(nx, ny)
                 let nc = c + step
                 if nc < f.cost[ni] { f.cost[ni] = nc; heap.push(nc, ni) }
             }
@@ -118,7 +126,9 @@ public final class Pathing {
     /// 两格之间是否连通（用于 AI 判断能不能走到）
     func reachable(from: Cell, to: Cell, _ mc: MoveClass) -> Bool {
         guard let f = field(to: to, mc) else { return true }
-        return f.cost[map.idx(from.x, from.y)] < .infinity
+        // 起点在窗口外（无尽地图上离得很远）：算不出来，当作能走到
+        guard f.li(from.x, from.y) != nil else { return true }
+        return f.costAt(from.x, from.y) < .infinity
     }
 }
 

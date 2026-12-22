@@ -9,10 +9,12 @@ final class GameScene: SKScene {
     let cam = SKCameraNode()
     private let worldNode = SKNode()
     private var terrainChunks: [Int: (SKSpriteNode, Int, Int)] = [:]   // key → (节点, 已画的宽, 已画的高)
+    private var chunkOre: [Int: [(SKSpriteNode, Int, Int)]] = [:]       // 每块地形上的矿（节点, x, y）
+    /// 场景坐标原点对应的世界格子：无尽地图的坐标很大，场景里一律用相对坐标，避免精度问题
+    private(set) var org = Vec2(0, 0)
     private var extentSeen = -1
     private var fogRect = (x: 0, y: 0, w: 0, h: 0)
     private var fog = SKSpriteNode()
-    private var oreNodes: [Int: SKSpriteNode] = [:]
     private var unitNodes: [Int: UnitNode] = [:]
     private var buildingNodes: [Int: BuildingNode] = [:]
     private var effects: [EffectNode] = []
@@ -44,14 +46,13 @@ final class GameScene: SKScene {
 
     private func buildStatic() {
         worldNode.removeAllChildren()
-        oreNodes.removeAll(); unitNodes.removeAll(); buildingNodes.removeAll(); effects.removeAll(); effectPool.removeAll()
+        unitNodes.removeAll(); buildingNodes.removeAll(); effects.removeAll(); effectPool.removeAll()
         let w = session.world
         worldID = ObjectIdentifier(w)
         let m = w.map
         bank.preload(w.players.map { $0.faction }) {}
-        _ = m
-        terrainChunks.removeAll(); extentSeen = -1
-        syncExtent()
+        org = m.infinite ? Vec2(Double(Int(m.center.x)), Double(Int(m.center.y))) : Vec2(0, 0)
+        terrainChunks.removeAll(); chunkOre.removeAll(); extentSeen = -1
         fog = SKSpriteNode()
         fog.anchorPoint = .zero
         fog.zPosition = 50
@@ -64,8 +65,9 @@ final class GameScene: SKScene {
         pathNode.strokeColor = UIColor(red: 1, green: 0.88, blue: 0.5, alpha: 0.9); pathNode.lineWidth = 3; pathNode.zPosition = 70
         pathNode.isHidden = true
         worldNode.addChild(pathNode)
-        if let hq = w.buildingsOf(session.me).first { cam.position = CGPoint(x: hq.center.x * cs, y: hq.center.y * cs) }
+        if let hq = w.buildingsOf(session.me).first { cam.position = scenePoint(hq.center) }
         cam.setScale(1.0)
+        updateChunks(limit: 1000)
         updateFog()
     }
 
@@ -82,57 +84,80 @@ final class GameScene: SKScene {
 
     // MARK: 坐标
 
-    /// 地形分块和辉砂矿：开局画一次；无尽模式地图变大时只补画新的部分。
-    private func syncExtent() {
+    /// 地形分块和辉砂矿：只保留镜头附近的块，走远的块释放掉（无尽地图可以很大）。
+    /// 每帧最多新画 limit 块，避免拖动镜头时卡一下。
+    private func updateChunks(limit: Int = 2) {
         let m = session.world.map
-        guard m.extentVersion != extentSeen else { return }
-        extentSeen = m.extentVersion
         let C = 32
-        let cx0 = m.ox / C, cy0 = m.oy / C
-        let cx1 = (m.ox + m.width - 1) / C, cy1 = (m.oy + m.height - 1) / C
+        if m.extentVersion != extentSeen {
+            extentSeen = m.extentVersion
+            // 地图变大：边缘那几块的大小变了，下面会按需重画
+        }
+        let r = visibleWorldRect.insetBy(dx: -CGFloat(C) / 2, dy: -CGFloat(C) / 2)
+        let ex0 = max(m.ox, Int(r.minX)), ey0 = max(m.oy, Int(r.minY))
+        let ex1 = min(m.ox + m.width - 1, Int(r.maxX)), ey1 = min(m.oy + m.height - 1, Int(r.maxY))
+        guard ex1 >= ex0 && ey1 >= ey0 else { return }
+        let cx0 = ex0 / C, cy0 = ey0 / C, cx1 = ex1 / C, cy1 = ey1 / C
+        var built = 0
         for cy in cy0...cy1 {
             for cx in cx0...cx1 {
                 let x0 = max(cx * C, m.ox), y0 = max(cy * C, m.oy)
                 let x1 = min(cx * C + C, m.ox + m.width), y1 = min(cy * C + C, m.oy + m.height)
                 guard x1 > x0 && y1 > y0 else { continue }
-                let key = cx * 100_000 + cy
+                let key = cx * 1_000_000 + cy
                 if let old = terrainChunks[key], old.1 == x1 - x0, old.2 == y1 - y0 { continue }
-                terrainChunks[key]?.0.removeFromParent()
+                guard built < limit else { continue }
+                built += 1
+                dropChunk(key)
                 let n = SKSpriteNode(texture: TextureBank.terrainChunk(m, x0: x0, y0: y0, w: x1 - x0, h: y1 - y0))
                 n.anchorPoint = .zero
-                n.position = CGPoint(x: CGFloat(x0) * cs, y: CGFloat(y0) * cs)
+                n.position = scenePoint(Vec2(Double(x0), Double(y0)))
                 n.size = CGSize(width: CGFloat(x1 - x0) * cs, height: CGFloat(y1 - y0) * cs)
                 n.zPosition = 0
                 worldNode.addChild(n)
                 terrainChunks[key] = (n, x1 - x0, y1 - y0)
+                var ores: [(SKSpriteNode, Int, Int)] = []
+                for y in y0..<y1 { for x in x0..<x1 where m.oreMax[m.idx(x, y)] > 0 {
+                    let o: SKSpriteNode
+                    if let t = bank.oreSprite(abs(x &* 31 &+ y &* 17)) { o = SKSpriteNode(texture: t); o.size = t.size() }
+                    else { o = SKSpriteNode(texture: bank.ore); o.size = CGSize(width: cs * 0.9, height: cs * 0.9) }
+                    o.position = scenePoint(Vec2(Double(x) + 0.5, Double(y) + 0.5))
+                    o.zPosition = 1
+                    worldNode.addChild(o)
+                    ores.append((o, x, y))
+                } }
+                chunkOre[key] = ores
             }
         }
-        for i in 0..<m.cellCount where m.oreMax[i] > 0 {
-            let c = m.cellAt(i)
-            let key = c.x * 100_000 + c.y
-            if oreNodes[key] != nil { continue }
-            let n: SKSpriteNode
-            if let t = bank.oreSprite(abs(c.x &* 31 &+ c.y &* 17)) { n = SKSpriteNode(texture: t); n.size = t.size() }
-            else { n = SKSpriteNode(texture: bank.ore); n.size = CGSize(width: cs * 0.9, height: cs * 0.9) }
-            n.position = CGPoint(x: (CGFloat(c.x) + 0.5) * cs, y: (CGFloat(c.y) + 0.5) * cs)
-            n.zPosition = 1
-            worldNode.addChild(n)
-            oreNodes[key] = n
+        // 离镜头三块以外的释放掉
+        if terrainChunks.count > (cx1 - cx0 + 7) * (cy1 - cy0 + 7) {
+            for key in Array(terrainChunks.keys) {
+                let kx = key / 1_000_000, ky = key % 1_000_000
+                if kx < cx0 - 3 || kx > cx1 + 3 || ky < cy0 - 3 || ky > cy1 + 3 { dropChunk(key) }
+            }
         }
+        if built > 0 { updateOre() }
     }
 
-    func worldPoint(_ scenePoint: CGPoint) -> Vec2 { Vec2(Double(scenePoint.x / cs), Double(scenePoint.y / cs)) }
-    func scenePoint(_ v: Vec2) -> CGPoint { CGPoint(x: CGFloat(v.x) * cs, y: CGFloat(v.y) * cs) }
+    private func dropChunk(_ key: Int) {
+        terrainChunks[key]?.0.removeFromParent()
+        terrainChunks[key] = nil
+        for (n, _, _) in chunkOre[key] ?? [] { n.removeFromParent() }
+        chunkOre[key] = nil
+    }
+
+    func worldPoint(_ scenePoint: CGPoint) -> Vec2 { Vec2(Double(scenePoint.x / cs) + org.x, Double(scenePoint.y / cs) + org.y) }
+    func scenePoint(_ v: Vec2) -> CGPoint { CGPoint(x: CGFloat(v.x - org.x) * cs, y: CGFloat(v.y - org.y) * cs) }
 
     var visibleWorldRect: CGRect {
         let s = cam.xScale
         let w = size.width * s / cs, h = size.height * s / cs
-        return CGRect(x: cam.position.x / cs - w / 2, y: cam.position.y / cs - h / 2, width: w, height: h)
+        return CGRect(x: cam.position.x / cs + CGFloat(org.x) - w / 2, y: cam.position.y / cs + CGFloat(org.y) - h / 2, width: w, height: h)
     }
 
     func clampCamera() {
         let m = session.world.map
-        let X0 = CGFloat(m.minX) * cs, Y0 = CGFloat(m.minY) * cs
+        let X0 = CGFloat(m.minX - org.x) * cs, Y0 = CGFloat(m.minY - org.y) * cs
         let W = CGFloat(m.width) * cs, H = CGFloat(m.height) * cs
         let s = cam.xScale
         let hw = size.width * s / 2, hh = size.height * s / 2
@@ -152,7 +177,7 @@ final class GameScene: SKScene {
         if ObjectIdentifier(session.world) != worldID { buildStatic() }
         if let j = session.jumpRequest { session.jumpRequest = nil; jump(to: j) }
         session.advance(dt)
-        if session.world.map.extentVersion != extentSeen { syncExtent() }
+        updateChunks()
         syncUnits()
         syncBuildings()
         spawnEffects()
@@ -195,7 +220,7 @@ final class GameScene: SKScene {
             if u.owner == me { hidden = false } else { hidden = !w.targetable(u, by: me) }
             node.isHidden = hidden || !onScreen
             guard !node.isHidden else { continue }
-            node.position = CGPoint(x: CGFloat(x) * cs, y: CGFloat(y) * cs)
+            node.position = scenePoint(Vec2(x, y))
             if node.hasFrames { node.setFacing(u.facing) } else { node.zRotation = CGFloat(u.facing) - .pi / 2 }
             var alpha: CGFloat = 1
             if u.owner == me && ((u.def.stealth && w.time > u.revealedUntil && w.time - u.lastFireTime > 1.5) || (u.def.burrows && w.burrowed(u))) { alpha = 0.45 }
@@ -245,15 +270,17 @@ final class GameScene: SKScene {
 
     private func updateOre() {
         let m = session.world.map
-        for (key, n) in oreNodes {
-            let x = key / 100_000, y = key % 100_000
-            guard m.inBounds(x, y) else { continue }
-            let i = m.idx(x, y)
-            let f = m.ore[i] / max(1, m.oreMax[i])
-            let a = CGFloat(f < 0.03 ? 0 : 0.35 + 0.65 * f)
-            if abs(n.alpha - a) > 0.05 { n.alpha = a }
+        for (_, list) in chunkOre {
+            for (n, x, y) in list {
+                guard m.inBounds(x, y) else { continue }
+                let i = m.idx(x, y)
+                let f = m.ore[i] / max(1, m.oreMax[i])
+                let a = CGFloat(f < 0.03 ? 0 : 0.35 + 0.65 * f)
+                if abs(n.alpha - a) > 0.05 { n.alpha = a }
+            }
         }
     }
+
 
     /// 迷雾：只画镜头附近一块（2 倍分辨率，每个点取周围格子的平均，边缘是柔和的渐变），每秒 5 次。
     private func updateFog() {
@@ -295,7 +322,7 @@ final class GameScene: SKScene {
         let t = SKTexture(cgImage: img)
         t.filteringMode = .linear
         fog.texture = t
-        fog.position = CGPoint(x: CGFloat(x0) * cs, y: CGFloat(y0) * cs)
+        fog.position = scenePoint(Vec2(Double(x0), Double(y0)))
         fog.size = CGSize(width: CGFloat(W) * cs, height: CGFloat(H) * cs)
         fogRect = (x0, y0, W, H)
     }
@@ -398,7 +425,7 @@ final class GameScene: SKScene {
             ghost.size = CGSize(width: side, height: side)
             ghost.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         }
-        ghost.position = CGPoint(x: (CGFloat(origin.x) + CGFloat(d.size) / 2) * cs, y: (CGFloat(origin.y) + CGFloat(d.size) / 2) * cs)
+        ghost.position = scenePoint(Vec2(Double(origin.x) + Double(d.size) / 2, Double(origin.y) + Double(d.size) / 2))
         let ok = session.world.validPlacement(session.me, j.kind, origin)
         ghost.color = ok ? .systemGreen : .systemRed
         ghost.colorBlendFactor = 0.5

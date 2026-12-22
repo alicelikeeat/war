@@ -274,11 +274,14 @@ struct MinimapView: View {
         .onChange(of: m.extent) { _, _ in terrain = MinimapView.render(session.world.map) }
     }
 
+    /// 小地图底图：最大 256×256，无尽地图变大后按比例抽样
     static func render(_ m: GameMap) -> UIImage {
+        let step = max(1, (max(m.width, m.height) + 255) / 256)
+        let W = (m.width + step - 1) / step, H = (m.height + step - 1) / step
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
-        return UIGraphicsImageRenderer(size: CGSize(width: m.width, height: m.height), format: fmt).image { ctx in
-            for yy in 0..<m.height { for xx in 0..<m.width {
-                let x = m.ox + xx, y = m.oy + yy
+        return UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: fmt).image { ctx in
+            for yy in 0..<H { for xx in 0..<W {
+                let x = m.ox + xx * step, y = m.oy + yy * step
                 let i = m.idx(x, y)
                 let c: UIColor
                 if m.oreMax[i] > 0 { c = UIColor(red: 0.85, green: 0.7, blue: 0.3, alpha: 1) } else {
@@ -290,7 +293,7 @@ struct MinimapView: View {
                     }
                 }
                 c.setFill()
-                ctx.fill(CGRect(x: xx, y: m.height - 1 - yy, width: 1, height: 1))
+                ctx.fill(CGRect(x: xx, y: H - 1 - yy, width: 1, height: 1))
             } }
         }
     }

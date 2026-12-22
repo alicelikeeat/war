@@ -20,7 +20,8 @@ public struct MapStyle: Codable, Equatable {
 
 /// 网格地图。陆地单位走 sand/shallow；两栖单位还能走 water；rock 谁都不能走。
 /// 坐标是绝对格子坐标；数组只存当前已生成的矩形 [ox, ox+width) × [oy, oy+height)。
-/// 无尽模式下矩形会随着探索向外扩张，最大到 worldW × worldH。
+/// 无尽模式下矩形会随着探索向外扩张。开局区放在坐标 (2^20, 2^20) 附近，往任何方向都能走上百万格，实际上没有边界；
+/// 内存只跟已探索的面积有关。
 public final class GameMap {
     public private(set) var ox = 0
     public private(set) var oy = 0
@@ -39,6 +40,8 @@ public final class GameMap {
     public var startCells: [Cell] = []
     public var version = 0            // 地形或建筑变化时递增，寻路缓存据此失效
     public private(set) var extentVersion = 0   // 地图变大时递增，渲染据此补画新地块
+    /// 最近一次扩张新长出来的、带矿的格子（新下标）
+    public private(set) var lastNewOre: [Int] = []
     /// 开局区域的中心（无尽模式里不是整张图的中心）
     public var center = Vec2(32, 32)
 
@@ -85,9 +88,15 @@ public final class GameMap {
     /// 把已生成区域扩到至少覆盖 [x0, x1) × [y0, y1)（按 16 格对齐，不超过世界边界）。
     /// 返回旧下标到新下标的换算，调用方用它搬运自己按下标存的数据；没变化时返回 nil。
     public func grow(x0: Int, y0: Int, x1: Int, y1: Int) -> ((Int) -> Int)? {
-        let nx0 = max(0, min(ox, (x0 / 16) * 16)), ny0 = max(0, min(oy, (y0 / 16) * 16))
-        let nx1 = min(worldW, max(ox + width, ((x1 + 15) / 16) * 16)), ny1 = min(worldH, max(oy + height, ((y1 + 15) / 16) * 16))
+        if x0 >= ox && y0 >= oy && x1 <= ox + width && y1 <= oy + height { return nil }
+        // 一次多长一些（至少 16 格，地图越大一次长得越多），减少搬数组的次数
+        let pad = max(16, min(width, height) / 5)
+        let ex0 = x0 < ox ? x0 - pad : ox, ey0 = y0 < oy ? y0 - pad : oy
+        let ex1 = x1 > ox + width ? x1 + pad : ox + width, ey1 = y1 > oy + height ? y1 + pad : oy + height
+        let nx0 = max(0, min(ox, (ex0 / 16) * 16)), ny0 = max(0, min(oy, (ey0 / 16) * 16))
+        let nx1 = min(worldW, max(ox + width, ((ex1 + 15) / 16) * 16)), ny1 = min(worldH, max(oy + height, ((ey1 + 15) / 16) * 16))
         if nx0 == ox && ny0 == oy && nx1 == ox + width && ny1 == oy + height { return nil }
+        var newOre: [Int] = []
         let oOx = ox, oOy = oy, oW = width, oH = height
         let nW = nx1 - nx0, nH = ny1 - ny0
         var t = [Terrain](repeating: .sand, count: nW * nH)
@@ -103,10 +112,12 @@ public final class GameMap {
                 } else {
                     let g = GameMap.wild(x, y, seed: seed, center: center)
                     t[j] = g.0; o[j] = g.1; om[j] = g.1
+                    if g.1 > 0 { newOre.append(j) }
                 }
             }
         }
         terrain = t; ore = o; oreMax = om; occupant = oc
+        lastNewOre = newOre
         ox = nx0; oy = ny0; width = nW; height = nH
         version += 1; extentVersion += 1
         return { i in (oOy + i / oW - ny0) * nW + (oOx + i % oW - nx0) }
@@ -152,7 +163,7 @@ public final class GameMap {
         var st = MapStyle()
         st.size = 80
         let base = generate(seed: seed, style: st)
-        let world = 1024
+        let world = 1 << 21
         let o = world / 2 - st.size / 2
         let m = GameMap(width: st.size, height: st.size, worldW: world, worldH: world, ox: o, oy: o, infinite: true, seed: seed)
         m.terrain = base.terrain; m.ore = base.ore; m.oreMax = base.oreMax

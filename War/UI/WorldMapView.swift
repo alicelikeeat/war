@@ -73,11 +73,14 @@ struct WorldMapView: View {
     var body: some View {
         GeometryReader { geo in
             if let a = store.atlas, let s = store.state {
-                let base = min(geo.size.width / WorldAtlas.widthKm, geo.size.height / WorldAtlas.heightKm)
+                // 竖屏按高度铺满（左右拖动看全图），横屏整块大陆放得下
+                let portrait = geo.size.height > geo.size.width
+                let base = portrait ? geo.size.height / WorldAtlas.heightKm : min(geo.size.width / WorldAtlas.widthKm, geo.size.height / WorldAtlas.heightKm)
                 let k = base * zoom
+                let level = WorldMapView.level(k)
                 ZStack {
                     Color(red: 0.05, green: 0.13, blue: 0.2).ignoresSafeArea()
-                    MapCanvas(atlas: a, state: s, image: mapImage, center: center, k: k, zoom: zoom, selected: selected)
+                    MapCanvas(atlas: a, state: s, image: mapImage, center: center, k: k, level: level, selected: selected)
                         .ignoresSafeArea()
                         .contentShape(Rectangle())
                         .gesture(dragGesture(k: k))
@@ -103,10 +106,9 @@ struct WorldMapView: View {
                 }
                 .onAppear {
                     if mapImage == nil { WorldMapView.renderAsync(a, s) { mapImage = $0 } }
-                    // 竖屏一开始放大一点，镜头对准自己的首都
+                    // 竖屏一开始镜头对准自己的首都
                     if zoom == 1 && geo.size.height > geo.size.width {
-                        zoom = 1.8
-                        center = a.cities[a.countries[s.player].capital].pos
+                        center = WPoint(a.cities[a.countries[s.player].capital].pos.x, WorldAtlas.heightKm / 2)
                     }
                 }
                 .onChange(of: s.owner) { _, _ in WorldMapView.renderAsync(a, s) { mapImage = $0 } }
@@ -127,7 +129,8 @@ struct WorldMapView: View {
     }
 
     /// 比例尺档位：世界 → 国家 → 城市
-    private var level: Int { zoom < 2.2 ? 0 : (zoom < 5 ? 1 : 2) }
+    /// 比例尺档位按每公里多少点算，横竖屏一致
+    static func level(_ k: CGFloat) -> Int { k < 0.33 ? 0 : (k < 0.75 ? 1 : 2) }
 
     private func dragGesture(k: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 4)
@@ -232,7 +235,7 @@ private struct MapCanvas: View {
     let image: UIImage?
     let center: WPoint
     let k: CGFloat
-    let zoom: CGFloat
+    let level: Int
     let selected: Int?
 
     static func screen(_ p: WPoint, center: WPoint, k: CGFloat, size: CGSize) -> CGPoint {
@@ -247,7 +250,6 @@ private struct MapCanvas: View {
                 let o = sp(WPoint(0, 0)), e = sp(WPoint(WorldAtlas.widthKm, WorldAtlas.heightKm))
                 ctx.draw(Image(uiImage: img).interpolation(.medium), in: CGRect(x: o.x, y: o.y, width: e.x - o.x, height: e.y - o.y))
             }
-            let level = zoom < 2.2 ? 0 : (zoom < 5 ? 1 : 2)
             // 道路
             var roads = Path()
             for c in atlas.cities { for n in c.neighbors where n > c.id {
