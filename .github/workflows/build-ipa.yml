@@ -96,12 +96,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="War-v${VERSION}-build${BUILD}"
-          NOTES="docs/releases/${VERSION}.md"
-          [ -f "$NOTES" ] || NOTES=/dev/null
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" War-$VERSION-unsigned.ipa --clobber
           else
             gh release create "$TAG" War-$VERSION-unsigned.ipa \
               --title "辉砂战线 ${VERSION} (build ${BUILD})" \
-              --notes-file "$NOTES"
+              --notes "未签名 IPA，用 AltStore / Sideloadly / TrollStore 等工具侧载，需要 iOS 26 或更新。提交：${GITHUB_SHA::7}"
           fi
