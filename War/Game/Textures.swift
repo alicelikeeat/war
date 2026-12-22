@@ -301,112 +301,133 @@ final class TextureBank {
     // MARK: 地形
 
     /// 整张地图预渲染成一张图（每格 8 像素），之后不再重画
+    static func dune(_ x: Int, _ y: Int) -> Double {
+        let fx = Double(x), fy = Double(y)
+        let warp: Double = sin(fy * 0.17 + fx * 0.05) * 1.8
+        let a: Double = sin((fx * 0.8 + fy * 0.45) * 0.42 + warp) * 0.055
+        let b: Double = sin(fx * 0.13 - fy * 0.21) * 0.03
+        return a + b
+    }
+
+    static func groundColor(_ t: Terrain, _ n: CGFloat) -> UIColor {
+        switch t {
+        case .sand:
+            let r: CGFloat = 0.74 + n, g: CGFloat = 0.58 + n * 0.9, b: CGFloat = 0.37 + n * 0.7
+            return UIColor(red: r, green: g, blue: b, alpha: 1)
+        case .rock:
+            let k: CGFloat = n * 0.5
+            return UIColor(red: 0.45 + k, green: 0.39 + k, blue: 0.34 + k, alpha: 1)
+        case .water:
+            let k: CGFloat = n * 0.4
+            return UIColor(red: 0.07, green: 0.30 + k, blue: 0.44 + k, alpha: 1)
+        case .shallow:
+            let k: CGFloat = n * 0.4
+            return UIColor(red: 0.27, green: 0.56 + k, blue: 0.58 + k, alpha: 1)
+        }
+    }
+
+    private static func drawTerrainBase(_ ctx: UIGraphicsImageRendererContext, _ m: GameMap, _ px: Int, _ rng: inout RNG) {
+        let c = ctx.cgContext
+        for y in 0..<m.height {
+            for x in 0..<m.width {
+                let tt = m.terrain[m.idx(x, y)]
+                let jitter: Double = rng.range(-0.01, 0.01)
+                let n = CGFloat(TextureBank.dune(x, y) + jitter)
+                c.setFillColor(TextureBank.groundColor(tt, n).cgColor)
+                c.fill(CGRect(x: x * px, y: (m.height - 1 - y) * px, width: px, height: px))
+            }
+        }
+    }
+
+    private static func drawTerrainDetails(_ ctx: UIGraphicsImageRendererContext, _ m: GameMap, _ px: Int, _ W: Int, _ H: Int, _ blurred: CGImage?, _ rng: inout RNG) {
+        func t(_ x: Int, _ y: Int) -> Terrain? { (x >= 0 && y >= 0 && x < m.width && y < m.height) ? m.terrain[m.idx(x, y)] : nil }
+        func wet(_ v: Terrain?) -> Bool { v == .water || v == .shallow }
+        let c = ctx.cgContext
+        if let b = blurred {
+            c.saveGState(); c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1)
+            c.draw(b, in: CGRect(x: 0, y: 0, width: W, height: H)); c.restoreGState()
+        }
+        let P = CGFloat(px)
+        func rect(_ x: Int, _ y: Int) -> CGRect { CGRect(x: CGFloat(x) * P, y: CGFloat(m.height - 1 - y) * P, width: P, height: P) }
+        for y in 0..<m.height {
+            for x in 0..<m.width {
+                let tt = m.terrain[m.idx(x, y)]
+                let r = rect(x, y)
+                switch tt {
+                case .sand:
+                    // 挨着水的沙子是湿的
+                    if wet(t(x + 1, y)) || wet(t(x - 1, y)) || wet(t(x, y + 1)) || wet(t(x, y - 1)) {
+                        c.setFillColor(UIColor(red: 0.35, green: 0.25, blue: 0.15, alpha: 0.22).cgColor)
+                        c.fill(r.insetBy(dx: -1, dy: -1))
+                    }
+                    if rng.chance(0.22) {
+                        // 风纹：一小段浅色弧线
+                        c.setStrokeColor(UIColor(white: 1, alpha: 0.10).cgColor); c.setLineWidth(1)
+                        let ox = r.minX + CGFloat(rng.range(1, 6)), oy = r.minY + CGFloat(rng.range(2, 10))
+                        c.move(to: CGPoint(x: ox, y: oy))
+                        c.addQuadCurve(to: CGPoint(x: ox + 8, y: oy - 1), control: CGPoint(x: ox + 4, y: oy - 3))
+                        c.strokePath()
+                    }
+                case .water, .shallow:
+                    // 岸边白色浪花
+                    c.setStrokeColor(UIColor(red: 0.92, green: 0.98, blue: 1, alpha: tt == .water ? 0.55 : 0.4).cgColor)
+                    c.setLineWidth(1.6)
+                    let nb: [(Int, Int, CGPoint, CGPoint)] = [
+                        (0, 1, CGPoint(x: r.minX, y: r.minY + 1), CGPoint(x: r.maxX, y: r.minY + 1)),
+                        (0, -1, CGPoint(x: r.minX, y: r.maxY - 1), CGPoint(x: r.maxX, y: r.maxY - 1)),
+                        (1, 0, CGPoint(x: r.maxX - 1, y: r.minY), CGPoint(x: r.maxX - 1, y: r.maxY)),
+                        (-1, 0, CGPoint(x: r.minX + 1, y: r.minY), CGPoint(x: r.minX + 1, y: r.maxY))]
+                    for (dx, dy, a, b) in nb {
+                        if let o = t(x + dx, y + dy), !wet(o) || (tt == .water && o == .shallow) {
+                            c.move(to: a); c.addLine(to: b)
+                        }
+                    }
+                    c.strokePath()
+                    if tt == .water && rng.chance(0.12) {
+                        c.setStrokeColor(UIColor(white: 1, alpha: 0.12).cgColor); c.setLineWidth(1)
+                        let ox = r.minX + 2, oy = r.midY
+                        c.move(to: CGPoint(x: ox, y: oy)); c.addQuadCurve(to: CGPoint(x: ox + 8, y: oy), control: CGPoint(x: ox + 4, y: oy - 3))
+                        c.strokePath()
+                    }
+                case .rock:
+                    // 岩顶亮一点，南面是暗的崖壁，下面投影
+                    c.setFillColor(UIColor(white: 1, alpha: 0.10).cgColor)
+                    c.fill(r.insetBy(dx: 1, dy: 1))
+                    if t(x, y - 1) != .rock {
+                        c.setFillColor(UIColor(red: 0.18, green: 0.14, blue: 0.12, alpha: 0.85).cgColor)
+                        c.fill(CGRect(x: r.minX, y: r.maxY - P * 0.38, width: P, height: P * 0.38))
+                        c.setFillColor(UIColor(red: 0.1, green: 0.07, blue: 0.05, alpha: 0.22).cgColor)
+                        c.fill(CGRect(x: r.minX + 2, y: r.maxY, width: P, height: P * 0.35))
+                    }
+                    if t(x, y + 1) != .rock {
+                        c.setFillColor(UIColor(white: 1, alpha: 0.16).cgColor)
+                        c.fill(CGRect(x: r.minX, y: r.minY, width: P, height: 2))
+                    }
+                    if t(x + 1, y) != .rock {
+                        c.setFillColor(UIColor(white: 0, alpha: 0.18).cgColor)
+                        c.fill(CGRect(x: r.maxX - 2, y: r.minY, width: 2, height: P))
+                    }
+                }
+            }
+        }
+    }
+
     static func terrain(_ m: GameMap, seed: UInt64) -> SKTexture {
         let px = 12
         let W = m.width * px, H = m.height * px
         var rng = RNG(seed: seed ^ 0x7E44)
-        func t(_ x: Int, _ y: Int) -> Terrain? { (x >= 0 && y >= 0 && x < m.width && y < m.height) ? m.terrain[m.idx(x, y)] : nil }
-        func wet(_ v: Terrain?) -> Bool { v == .water || v == .shallow }
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1
+        let size = CGSize(width: W, height: H)
         // 第一层：底色 + 大尺度沙丘明暗，之后整体模糊
-        let base = UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: fmt).image { ctx in
-            let c = ctx.cgContext
-            for y in 0..<m.height {
-                for x in 0..<m.width {
-                    let tt = m.terrain[m.idx(x, y)]
-                    let fx = Double(x), fy = Double(y)
-                    let dune = sin((fx * 0.8 + fy * 0.45) * 0.42 + sin(fy * 0.17 + fx * 0.05) * 1.8) * 0.055
-                        + sin(fx * 0.13 - fy * 0.21) * 0.03
-                    let n = CGFloat(rng.range(-0.01, 0.01) + dune)
-                    let col: UIColor
-                    switch tt {
-                    case .sand: col = UIColor(red: 0.74 + n, green: 0.58 + n * 0.9, blue: 0.37 + n * 0.7, alpha: 1)
-                    case .rock: col = UIColor(red: 0.45 + n * 0.5, green: 0.39 + n * 0.5, blue: 0.34 + n * 0.5, alpha: 1)
-                    case .water: col = UIColor(red: 0.07, green: 0.30 + n * 0.4, blue: 0.44 + n * 0.4, alpha: 1)
-                    case .shallow: col = UIColor(red: 0.27, green: 0.56 + n * 0.4, blue: 0.58 + n * 0.4, alpha: 1)
-                    }
-                    c.setFillColor(col.cgColor)
-                    c.fill(CGRect(x: x * px, y: (m.height - 1 - y) * px, width: px, height: px))
-                }
-            }
-        }
+        let base = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in drawTerrainBase(ctx, m, px, &rng) }
         var blurred: CGImage? = base.cgImage
         if let ci = CIImage(image: base) {
             let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: ci.clampedToExtent(), kCIInputRadiusKey: 3.6])
             if let out = f?.outputImage?.cropped(to: ci.extent), let cg = CIContext().createCGImage(out, from: ci.extent) { blurred = cg }
         }
         // 第二层：清晰的细节（湿沙、浪花、崖壁、风纹），不模糊
-        let img = UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: fmt).image { ctx in
-            let c = ctx.cgContext
-            if let b = blurred {
-                c.saveGState(); c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1)
-                c.draw(b, in: CGRect(x: 0, y: 0, width: W, height: H)); c.restoreGState()
-            }
-            let P = CGFloat(px)
-            func rect(_ x: Int, _ y: Int) -> CGRect { CGRect(x: CGFloat(x) * P, y: CGFloat(m.height - 1 - y) * P, width: P, height: P) }
-            for y in 0..<m.height {
-                for x in 0..<m.width {
-                    let tt = m.terrain[m.idx(x, y)]
-                    let r = rect(x, y)
-                    switch tt {
-                    case .sand:
-                        // 挨着水的沙子是湿的
-                        if wet(t(x + 1, y)) || wet(t(x - 1, y)) || wet(t(x, y + 1)) || wet(t(x, y - 1)) {
-                            c.setFillColor(UIColor(red: 0.35, green: 0.25, blue: 0.15, alpha: 0.22).cgColor)
-                            c.fill(r.insetBy(dx: -1, dy: -1))
-                        }
-                        if rng.chance(0.22) {
-                            // 风纹：一小段浅色弧线
-                            c.setStrokeColor(UIColor(white: 1, alpha: 0.10).cgColor); c.setLineWidth(1)
-                            let ox = r.minX + CGFloat(rng.range(1, 6)), oy = r.minY + CGFloat(rng.range(2, 10))
-                            c.move(to: CGPoint(x: ox, y: oy))
-                            c.addQuadCurve(to: CGPoint(x: ox + 8, y: oy - 1), control: CGPoint(x: ox + 4, y: oy - 3))
-                            c.strokePath()
-                        }
-                    case .water, .shallow:
-                        // 岸边白色浪花
-                        c.setStrokeColor(UIColor(red: 0.92, green: 0.98, blue: 1, alpha: tt == .water ? 0.55 : 0.4).cgColor)
-                        c.setLineWidth(1.6)
-                        let nb: [(Int, Int, CGPoint, CGPoint)] = [
-                            (0, 1, CGPoint(x: r.minX, y: r.minY + 1), CGPoint(x: r.maxX, y: r.minY + 1)),
-                            (0, -1, CGPoint(x: r.minX, y: r.maxY - 1), CGPoint(x: r.maxX, y: r.maxY - 1)),
-                            (1, 0, CGPoint(x: r.maxX - 1, y: r.minY), CGPoint(x: r.maxX - 1, y: r.maxY)),
-                            (-1, 0, CGPoint(x: r.minX + 1, y: r.minY), CGPoint(x: r.minX + 1, y: r.maxY))]
-                        for (dx, dy, a, b) in nb {
-                            if let o = t(x + dx, y + dy), !wet(o) || (tt == .water && o == .shallow) {
-                                c.move(to: a); c.addLine(to: b)
-                            }
-                        }
-                        c.strokePath()
-                        if tt == .water && rng.chance(0.12) {
-                            c.setStrokeColor(UIColor(white: 1, alpha: 0.12).cgColor); c.setLineWidth(1)
-                            let ox = r.minX + 2, oy = r.midY
-                            c.move(to: CGPoint(x: ox, y: oy)); c.addQuadCurve(to: CGPoint(x: ox + 8, y: oy), control: CGPoint(x: ox + 4, y: oy - 3))
-                            c.strokePath()
-                        }
-                    case .rock:
-                        // 岩顶亮一点，南面是暗的崖壁，下面投影
-                        c.setFillColor(UIColor(white: 1, alpha: 0.10).cgColor)
-                        c.fill(r.insetBy(dx: 1, dy: 1))
-                        if t(x, y - 1) != .rock {
-                            c.setFillColor(UIColor(red: 0.18, green: 0.14, blue: 0.12, alpha: 0.85).cgColor)
-                            c.fill(CGRect(x: r.minX, y: r.maxY - P * 0.38, width: P, height: P * 0.38))
-                            c.setFillColor(UIColor(red: 0.1, green: 0.07, blue: 0.05, alpha: 0.22).cgColor)
-                            c.fill(CGRect(x: r.minX + 2, y: r.maxY, width: P, height: P * 0.35))
-                        }
-                        if t(x, y + 1) != .rock {
-                            c.setFillColor(UIColor(white: 1, alpha: 0.16).cgColor)
-                            c.fill(CGRect(x: r.minX, y: r.minY, width: P, height: 2))
-                        }
-                        if t(x + 1, y) != .rock {
-                            c.setFillColor(UIColor(white: 0, alpha: 0.18).cgColor)
-                            c.fill(CGRect(x: r.maxX - 2, y: r.minY, width: 2, height: P))
-                        }
-                    }
-                }
-            }
-        }
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in drawTerrainDetails(ctx, m, px, W, H, blurred, &rng) }
         let tex = SKTexture(image: img)
         tex.filteringMode = .linear
         return tex
