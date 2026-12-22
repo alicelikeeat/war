@@ -46,14 +46,16 @@ final class GameScene: SKScene {
         let w = session.world
         worldID = ObjectIdentifier(w)
         let m = w.map
+        bank.preload(w.players.map { $0.faction }) {}
         terrain = SKSpriteNode(texture: TextureBank.terrain(m, seed: w.setup.seed))
         terrain.anchorPoint = .zero
         terrain.size = CGSize(width: CGFloat(m.width) * cs, height: CGFloat(m.height) * cs)
         terrain.zPosition = 0
         worldNode.addChild(terrain)
         for i in 0..<(m.width * m.height) where m.oreMax[i] > 0 {
-            let n = SKSpriteNode(texture: bank.ore)
-            n.size = CGSize(width: cs * 0.9, height: cs * 0.9)
+            let n: SKSpriteNode
+            if let t = bank.oreSprite(i &* 2654435761 >> 7) { n = SKSpriteNode(texture: t); n.size = t.size() }
+            else { n = SKSpriteNode(texture: bank.ore); n.size = CGSize(width: cs * 0.9, height: cs * 0.9) }
             n.position = CGPoint(x: (CGFloat(i % m.width) + 0.5) * cs, y: (CGFloat(i / m.width) + 0.5) * cs)
             n.zPosition = 1
             worldNode.addChild(n)
@@ -145,7 +147,11 @@ final class GameScene: SKScene {
             seen.insert(u.id)
             let node: UnitNode
             if let n = unitNodes[u.id] { node = n } else {
-                node = UnitNode(texture: bank.unit(u.def, team: u.owner == me ? 0 : 1), bank: bank, unit: u, cs: cs)
+                if let frames = bank.unitFrames(u.def) {
+                    node = UnitNode(frames: frames, bank: bank, unit: u, cs: cs, friend: u.owner == me)
+                } else {
+                    node = UnitNode(texture: bank.unit(u.def, team: u.owner == me ? 0 : 1), bank: bank, unit: u, cs: cs)
+                }
                 node.zPosition = u.def.role == .commander ? 12 : 10
                 worldNode.addChild(node)
                 unitNodes[u.id] = node
@@ -160,7 +166,7 @@ final class GameScene: SKScene {
             node.isHidden = hidden || !onScreen
             guard !node.isHidden else { continue }
             node.position = CGPoint(x: CGFloat(x) * cs, y: CGFloat(y) * cs)
-            node.zRotation = CGFloat(u.facing) - .pi / 2
+            if node.hasFrames { node.setFacing(u.facing) } else { node.zRotation = CGFloat(u.facing) - .pi / 2 }
             var alpha: CGFloat = 1
             if u.owner == me && ((u.def.stealth && w.time > u.revealedUntil && w.time - u.lastFireTime > 1.5) || (u.def.burrows && w.burrowed(u))) { alpha = 0.45 }
             if node.alpha != alpha { node.alpha = alpha }
@@ -180,9 +186,14 @@ final class GameScene: SKScene {
             seen.insert(b.id)
             let node: BuildingNode
             if let n = buildingNodes[b.id] { node = n } else {
-                node = BuildingNode(texture: bank.building(b.def, team: b.owner == me ? 0 : 1), bank: bank, size: CGFloat(b.def.size) * cs)
+                if let t = bank.buildingSprite(b.def) {
+                    node = BuildingNode(sprite: t, bank: bank, size: CGFloat(b.def.size) * cs, friend: b.owner == me)
+                } else {
+                    node = BuildingNode(texture: bank.building(b.def, team: b.owner == me ? 0 : 1), bank: bank, size: CGFloat(b.def.size) * cs)
+                }
                 node.position = scenePoint(b.center)
-                node.zPosition = 5
+                // 南边的建筑盖住北边的（3D 图往上伸）
+                node.zPosition = 5 - CGFloat(b.center.y) * 0.001
                 worldNode.addChild(node)
                 buildingNodes[b.id] = node
                 node.setScale(0.6)
@@ -334,8 +345,16 @@ final class GameScene: SKScene {
         guard let v = v, session.placing, let j = p.buildJob else { ghost.isHidden = true; return }
         let d = GameData.building(p.faction, j.kind)
         let origin = ghostOrigin(v, size: d.size)
-        ghost.texture = bank.building(d, team: 0)
-        ghost.size = CGSize(width: CGFloat(d.size) * cs, height: CGFloat(d.size) * cs)
+        let side = CGFloat(d.size) * cs
+        if let t = bank.buildingSprite(d) {
+            ghost.texture = t
+            ghost.size = CGSize(width: side * TextureBank.bldW, height: side * TextureBank.bldH)
+            ghost.anchorPoint = CGPoint(x: 0.5, y: TextureBank.bldAnchorY)
+        } else {
+            ghost.texture = bank.building(d, team: 0)
+            ghost.size = CGSize(width: side, height: side)
+            ghost.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        }
         ghost.position = CGPoint(x: (CGFloat(origin.x) + CGFloat(d.size) / 2) * cs, y: (CGFloat(origin.y) + CGFloat(d.size) / 2) * cs)
         let ok = session.world.validPlacement(session.me, j.kind, origin)
         ghost.color = ok ? .systemGreen : .systemRed
@@ -357,6 +376,35 @@ final class UnitNode: SKSpriteNode {
     private var lastHp: Double = 1
     private var selected = false
     private var deployedShown = false
+
+    private(set) var hasFrames = false
+    private var frames: [SKTexture] = []
+    private var frameIdx = -1
+    private let teamDisc = SKSpriteNode()
+
+    /// 3D 预渲染：16 个朝向的图，按朝向换图，不转节点
+    convenience init(frames: [SKTexture], bank: TextureBank, unit: Unit, cs: CGFloat, friend: Bool) {
+        self.init(texture: frames[0], bank: bank, unit: unit, cs: cs)
+        self.frames = frames
+        hasFrames = true
+        size = frames[0].size()
+        let r = CGFloat(unit.def.radius) * cs
+        teamDisc.texture = bank.teamDisc
+        teamDisc.size = CGSize(width: r * 2.5, height: r * 2.5 * 0.78)
+        teamDisc.color = friend ? TextureBank.friendTint : TextureBank.foeTint
+        teamDisc.colorBlendFactor = 1
+        teamDisc.alpha = friend ? 0.55 : 0.75
+        teamDisc.zPosition = -2
+        addChild(teamDisc)
+        zRotation = 0   // 触发血条定位
+    }
+
+    func setFacing(_ angle: Double) {
+        let k = TextureBank.frameIndex(angle)
+        guard k != frameIdx else { return }
+        frameIdx = k
+        texture = frames[k]
+    }
 
     init(texture: SKTexture, bank: TextureBank, unit: Unit, cs: CGFloat) {
         let r = CGFloat(unit.def.radius) * cs
@@ -425,6 +473,22 @@ final class BuildingNode: SKSpriteNode {
     private let ring = SKSpriteNode()
     private var lastHp: Double = 1
     private var selected = false
+
+    convenience init(sprite: SKTexture, bank: TextureBank, size: CGFloat, friend: Bool) {
+        self.init(texture: sprite, bank: bank, size: size)
+        self.size = CGSize(width: size * TextureBank.bldW, height: size * TextureBank.bldH)
+        anchorPoint = CGPoint(x: 0.5, y: TextureBank.bldAnchorY)
+        // 血条放到图的顶上
+        let top = size * TextureBank.bldH * (1 - TextureBank.bldAnchorY)
+        hpBar.position = CGPoint(x: -size / 2 + 3, y: min(top, size * 0.95) + 3)
+        let mark = SKSpriteNode(texture: bank.corners)
+        mark.size = CGSize(width: size * 0.98, height: size * 0.98)
+        mark.color = friend ? TextureBank.friendTint : TextureBank.foeTint
+        mark.colorBlendFactor = 1
+        mark.alpha = friend ? 0.6 : 0.85
+        mark.zPosition = 1
+        addChild(mark)
+    }
 
     init(texture: SKTexture, bank: TextureBank, size: CGFloat) {
         super.init(texture: texture, color: .clear, size: CGSize(width: size, height: size))

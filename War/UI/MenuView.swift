@@ -116,11 +116,11 @@ private struct FactionCard: View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 16, style: .continuous).fill(faction.uiColor.opacity(0.28))
-                Text(String(cmd.name.prefix(1)))
-                    .font(.system(size: 44, weight: .black, design: .rounded))
-                    .foregroundStyle(faction.uiColor)
+                CommanderFace(faction: faction, letterSize: 44)
+                    .frame(height: 86)
             }
             .frame(height: 86)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             Text(faction.name).font(.headline)
             Text(faction.motto).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             Divider().opacity(0.4)

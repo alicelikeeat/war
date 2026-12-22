@@ -22,6 +22,105 @@ final class TextureBank {
         return t
     }
 
+    // MARK: 3D 预渲染精灵（scripts/art/render.py 生成，放在 Assets.xcassets 的 F0…F4 / Misc 图集里）
+
+    static let spriteDirs = 16
+    /// 建筑图：宽 = 占地 × bldW，高 = 占地 × bldH，占地中心在纵向 bldAnchorY 处
+    static let bldW: CGFloat = 1.24, bldH: CGFloat = 1.62, bldAnchorY: CGFloat = 0.38
+    private var atlases: [Int: SKTextureAtlas] = [:]
+    private var atlasNames: [Int: Set<String>] = [:]
+    private var frameCache: [String: [SKTexture]] = [:]
+
+    private func atlas(_ f: Faction) -> (SKTextureAtlas, Set<String>) {
+        if let a = atlases[f.rawValue], let n = atlasNames[f.rawValue] { return (a, n) }
+        let a = SKTextureAtlas(named: "F\(f.rawValue)")
+        let n = Set(a.textureNames.map { ($0 as NSString).deletingPathExtension.replacingOccurrences(of: "@3x", with: "") })
+        atlases[f.rawValue] = a; atlasNames[f.rawValue] = n
+        return (a, n)
+    }
+
+    /// 开局把这局用到的阵营图集提前载进显存，避免第一次出兵卡一下
+    func preload(_ factions: [Faction], done: @escaping () -> Void) {
+        let list = Array(Set(factions)).map { atlas($0).0 } + [miscAtlas]
+        SKTextureAtlas.preloadTextureAtlases(list, withCompletionHandler: done)
+    }
+
+    private lazy var miscAtlas = SKTextureAtlas(named: "Misc")
+    private lazy var miscNames: Set<String> = Set(miscAtlas.textureNames.map { ($0 as NSString).deletingPathExtension.replacingOccurrences(of: "@3x", with: "") })
+
+    static func roleName(_ r: UnitRole) -> String {
+        switch r {
+        case .harvester: return "harvester"
+        case .infantry, .decoy: return "infantry"
+        case .antiArmor: return "antiArmor"
+        case .tank: return "tank"
+        case .artillery: return "artillery"
+        case .special: return "special"
+        case .commander: return "commander"
+        }
+    }
+
+    /// 16 个朝向的单位图；第 k 张朝向 k × 22.5°（0 = 向右，逆时针）。没有图时返回 nil，用代码画的兜底。
+    func unitFrames(_ d: UnitDef) -> [SKTexture]? {
+        let key = "\(d.faction.rawValue)-\(TextureBank.roleName(d.role))"
+        if let c = frameCache[key] { return c }
+        let (a, names) = atlas(d.faction)
+        var out: [SKTexture] = []
+        for k in 0..<TextureBank.spriteDirs {
+            let n = String(format: "u%d-%@-%02d", d.faction.rawValue, TextureBank.roleName(d.role), k)
+            guard names.contains(n) else { return nil }
+            out.append(a.textureNamed(n))
+        }
+        frameCache[key] = out
+        return out
+    }
+
+    func buildingSprite(_ d: BuildingDef) -> SKTexture? {
+        let n = "b\(d.faction.rawValue)-\(TextureBank.buildingName(d.kind))"
+        let (a, names) = atlas(d.faction)
+        return names.contains(n) ? a.textureNamed(n) : nil
+    }
+
+    static func buildingName(_ k: BuildingKind) -> String {
+        ["hq", "power", "refinery", "barracks", "factory", "turret", "radar", "tech"][k.rawValue]
+    }
+
+    func oreSprite(_ i: Int) -> SKTexture? {
+        let n = "ore\(((i % 3) + 3) % 3)"
+        return miscNames.contains(n) ? miscAtlas.textureNamed(n) : nil
+    }
+
+    static func frameIndex(_ angle: Double) -> Int {
+        let step = 2 * Double.pi / Double(spriteDirs)
+        var k = Int((angle / step).rounded()) % spriteDirs
+        if k < 0 { k += spriteDirs }
+        return k
+    }
+
+    /// 脚下的敌我光圈（压扁的椭圆，和相机仰角一致）
+    lazy var teamDisc: SKTexture = make("teamdisc", CGSize(width: 64, height: 50)) { c, rect in
+        let colors = [UIColor.white.withAlphaComponent(0.0).cgColor, UIColor.white.withAlphaComponent(0.9).cgColor, UIColor.white.withAlphaComponent(0).cgColor] as CFArray
+        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.55, 0.82, 1])!
+        c.saveGState()
+        c.scaleBy(x: 1, y: rect.height / rect.width)
+        c.drawRadialGradient(g, startCenter: CGPoint(x: rect.midX, y: rect.midX), startRadius: 0, endCenter: CGPoint(x: rect.midX, y: rect.midX), endRadius: rect.width / 2, options: [])
+        c.restoreGState()
+    }
+
+    /// 建筑占地四角的敌我标记
+    lazy var corners: SKTexture = make("corners", CGSize(width: 48, height: 48)) { c, rect in
+        c.setStrokeColor(UIColor.white.cgColor); c.setLineWidth(3); c.setLineCap(.round)
+        let r = rect.insetBy(dx: 2, dy: 2), l: CGFloat = 10
+        for (p, dx, dy) in [(CGPoint(x: r.minX, y: r.minY), 1.0, 1.0), (CGPoint(x: r.maxX, y: r.minY), -1.0, 1.0),
+                            (CGPoint(x: r.minX, y: r.maxY), 1.0, -1.0), (CGPoint(x: r.maxX, y: r.maxY), -1.0, -1.0)] {
+            c.move(to: CGPoint(x: p.x + dx * l, y: p.y)); c.addLine(to: p); c.addLine(to: CGPoint(x: p.x, y: p.y + dy * l))
+        }
+        c.strokePath()
+    }
+
+    static let friendTint = UIColor(red: 0.45, green: 0.95, blue: 1.0, alpha: 1)
+    static let foeTint = UIColor(red: 1.0, green: 0.3, blue: 0.3, alpha: 1)
+
     // MARK: 单位（朝上画，旋转交给 zRotation）
 
     func unit(_ d: UnitDef, team: Int) -> SKTexture {
@@ -203,47 +302,114 @@ final class TextureBank {
 
     /// 整张地图预渲染成一张图（每格 8 像素），之后不再重画
     static func terrain(_ m: GameMap, seed: UInt64) -> SKTexture {
-        let px = 8
+        let px = 12
         let W = m.width * px, H = m.height * px
         var rng = RNG(seed: seed ^ 0x7E44)
+        func t(_ x: Int, _ y: Int) -> Terrain? { (x >= 0 && y >= 0 && x < m.width && y < m.height) ? m.terrain[m.idx(x, y)] : nil }
+        func wet(_ v: Terrain?) -> Bool { v == .water || v == .shallow }
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1
-        let img = UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: fmt).image { ctx in
+        // 第一层：底色 + 大尺度沙丘明暗，之后整体模糊
+        let base = UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: fmt).image { ctx in
             let c = ctx.cgContext
             for y in 0..<m.height {
                 for x in 0..<m.width {
-                    let t = m.terrain[m.idx(x, y)]
-                    let n = CGFloat(rng.range(-0.015, 0.015)) + CGFloat(sin(Double(x) * 0.35) * cos(Double(y) * 0.27)) * 0.03
+                    let tt = m.terrain[m.idx(x, y)]
+                    let fx = Double(x), fy = Double(y)
+                    let dune = sin((fx * 0.8 + fy * 0.45) * 0.42 + sin(fy * 0.17 + fx * 0.05) * 1.8) * 0.055
+                        + sin(fx * 0.13 - fy * 0.21) * 0.03
+                    let n = CGFloat(rng.range(-0.01, 0.01) + dune)
                     let col: UIColor
-                    switch t {
-                    case .sand: col = UIColor(red: 0.64 + n, green: 0.52 + n, blue: 0.35 + n, alpha: 1)
-                    case .rock: col = UIColor(red: 0.36 + n, green: 0.32 + n, blue: 0.29 + n, alpha: 1)
-                    case .water: col = UIColor(red: 0.10, green: 0.30 + n, blue: 0.45 + n, alpha: 1)
-                    case .shallow: col = UIColor(red: 0.30, green: 0.52 + n, blue: 0.55 + n, alpha: 1)
+                    switch tt {
+                    case .sand: col = UIColor(red: 0.74 + n, green: 0.58 + n * 0.9, blue: 0.37 + n * 0.7, alpha: 1)
+                    case .rock: col = UIColor(red: 0.45 + n * 0.5, green: 0.39 + n * 0.5, blue: 0.34 + n * 0.5, alpha: 1)
+                    case .water: col = UIColor(red: 0.07, green: 0.30 + n * 0.4, blue: 0.44 + n * 0.4, alpha: 1)
+                    case .shallow: col = UIColor(red: 0.27, green: 0.56 + n * 0.4, blue: 0.58 + n * 0.4, alpha: 1)
                     }
                     c.setFillColor(col.cgColor)
-                    // CGImage 第 0 行在上面，地图 y 朝上，所以翻转
                     c.fill(CGRect(x: x * px, y: (m.height - 1 - y) * px, width: px, height: px))
-                    if t == .rock {
-                        c.setFillColor(UIColor(white: 0, alpha: 0.18).cgColor)
-                        c.fill(CGRect(x: x * px + 1, y: (m.height - 1 - y) * px + 5, width: px - 2, height: 2))
-                    }
-                    if t == .sand && rng.chance(0.08) {
-                        c.setFillColor(UIColor(white: 1, alpha: 0.06).cgColor)
-                        c.fill(CGRect(x: x * px + 2, y: (m.height - 1 - y) * px + 2, width: 3, height: 1))
+                }
+            }
+        }
+        var blurred: CGImage? = base.cgImage
+        if let ci = CIImage(image: base) {
+            let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: ci.clampedToExtent(), kCIInputRadiusKey: 3.6])
+            if let out = f?.outputImage?.cropped(to: ci.extent), let cg = CIContext().createCGImage(out, from: ci.extent) { blurred = cg }
+        }
+        // 第二层：清晰的细节（湿沙、浪花、崖壁、风纹），不模糊
+        let img = UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: fmt).image { ctx in
+            let c = ctx.cgContext
+            if let b = blurred {
+                c.saveGState(); c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1)
+                c.draw(b, in: CGRect(x: 0, y: 0, width: W, height: H)); c.restoreGState()
+            }
+            let P = CGFloat(px)
+            func rect(_ x: Int, _ y: Int) -> CGRect { CGRect(x: CGFloat(x) * P, y: CGFloat(m.height - 1 - y) * P, width: P, height: P) }
+            for y in 0..<m.height {
+                for x in 0..<m.width {
+                    let tt = m.terrain[m.idx(x, y)]
+                    let r = rect(x, y)
+                    switch tt {
+                    case .sand:
+                        // 挨着水的沙子是湿的
+                        if wet(t(x + 1, y)) || wet(t(x - 1, y)) || wet(t(x, y + 1)) || wet(t(x, y - 1)) {
+                            c.setFillColor(UIColor(red: 0.35, green: 0.25, blue: 0.15, alpha: 0.22).cgColor)
+                            c.fill(r.insetBy(dx: -1, dy: -1))
+                        }
+                        if rng.chance(0.22) {
+                            // 风纹：一小段浅色弧线
+                            c.setStrokeColor(UIColor(white: 1, alpha: 0.10).cgColor); c.setLineWidth(1)
+                            let ox = r.minX + CGFloat(rng.range(1, 6)), oy = r.minY + CGFloat(rng.range(2, 10))
+                            c.move(to: CGPoint(x: ox, y: oy))
+                            c.addQuadCurve(to: CGPoint(x: ox + 8, y: oy - 1), control: CGPoint(x: ox + 4, y: oy - 3))
+                            c.strokePath()
+                        }
+                    case .water, .shallow:
+                        // 岸边白色浪花
+                        c.setStrokeColor(UIColor(red: 0.92, green: 0.98, blue: 1, alpha: tt == .water ? 0.55 : 0.4).cgColor)
+                        c.setLineWidth(1.6)
+                        let nb: [(Int, Int, CGPoint, CGPoint)] = [
+                            (0, 1, CGPoint(x: r.minX, y: r.minY + 1), CGPoint(x: r.maxX, y: r.minY + 1)),
+                            (0, -1, CGPoint(x: r.minX, y: r.maxY - 1), CGPoint(x: r.maxX, y: r.maxY - 1)),
+                            (1, 0, CGPoint(x: r.maxX - 1, y: r.minY), CGPoint(x: r.maxX - 1, y: r.maxY)),
+                            (-1, 0, CGPoint(x: r.minX + 1, y: r.minY), CGPoint(x: r.minX + 1, y: r.maxY))]
+                        for (dx, dy, a, b) in nb {
+                            if let o = t(x + dx, y + dy), !wet(o) || (tt == .water && o == .shallow) {
+                                c.move(to: a); c.addLine(to: b)
+                            }
+                        }
+                        c.strokePath()
+                        if tt == .water && rng.chance(0.12) {
+                            c.setStrokeColor(UIColor(white: 1, alpha: 0.12).cgColor); c.setLineWidth(1)
+                            let ox = r.minX + 2, oy = r.midY
+                            c.move(to: CGPoint(x: ox, y: oy)); c.addQuadCurve(to: CGPoint(x: ox + 8, y: oy), control: CGPoint(x: ox + 4, y: oy - 3))
+                            c.strokePath()
+                        }
+                    case .rock:
+                        // 岩顶亮一点，南面是暗的崖壁，下面投影
+                        c.setFillColor(UIColor(white: 1, alpha: 0.10).cgColor)
+                        c.fill(r.insetBy(dx: 1, dy: 1))
+                        if t(x, y - 1) != .rock {
+                            c.setFillColor(UIColor(red: 0.18, green: 0.14, blue: 0.12, alpha: 0.85).cgColor)
+                            c.fill(CGRect(x: r.minX, y: r.maxY - P * 0.38, width: P, height: P * 0.38))
+                            c.setFillColor(UIColor(red: 0.1, green: 0.07, blue: 0.05, alpha: 0.22).cgColor)
+                            c.fill(CGRect(x: r.minX + 2, y: r.maxY, width: P, height: P * 0.35))
+                        }
+                        if t(x, y + 1) != .rock {
+                            c.setFillColor(UIColor(white: 1, alpha: 0.16).cgColor)
+                            c.fill(CGRect(x: r.minX, y: r.minY, width: P, height: 2))
+                        }
+                        if t(x + 1, y) != .rock {
+                            c.setFillColor(UIColor(white: 0, alpha: 0.18).cgColor)
+                            c.fill(CGRect(x: r.maxX - 2, y: r.minY, width: 2, height: P))
+                        }
                     }
                 }
             }
         }
-        // 整张图轻微模糊一次，去掉一格一格的方块感（只在开局做一次）
-        var final = img
-        if let ci = CIImage(image: img) {
-            let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: ci.clampedToExtent(), kCIInputRadiusKey: 2.2])
-            if let out = f?.outputImage?.cropped(to: ci.extent), let cg = CIContext().createCGImage(out, from: ci.extent) { final = UIImage(cgImage: cg) }
-        }
-        let t = SKTexture(image: final)
-        t.filteringMode = .linear
-        return t
+        let tex = SKTexture(image: img)
+        tex.filteringMode = .linear
+        return tex
     }
 }
 

@@ -60,10 +60,10 @@ struct CommanderPanel: View {
                     .stroke(f.uiColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .frame(width: 52, height: 52)
-                Text(String(cd.name.prefix(1)))
-                    .font(.system(size: 22, weight: .black, design: .rounded))
+                CommanderFace(faction: f, letterSize: 22)
                     .frame(width: 42, height: 42)
                     .drawnGlass(Circle(), tint: f.uiColor)
+                    .clipShape(Circle())
                 if !h.commanderAlive {
                     Text("\(h.respawnIn)").font(.caption.weight(.bold)).padding(4).background(Circle().fill(.black.opacity(0.7)))
                 }
@@ -289,6 +289,22 @@ struct MinimapView: View {
                 c.setFill()
                 ctx.fill(CGRect(x: x, y: m.height - 1 - y, width: 1, height: 1))
             } }
+        }
+    }
+}
+
+
+/// 指挥官头像：有 3D 预渲染的头像就用图，没有就用名字首字。
+struct CommanderFace: View {
+    let faction: Faction
+    var letterSize: CGFloat = 22
+    var body: some View {
+        if let img = UIImage(named: "portrait-\(faction)") {
+            Image(uiImage: img).resizable().scaledToFill()
+        } else {
+            Text(String(GameData.commander(faction).name.prefix(1)))
+                .font(.system(size: letterSize, weight: .black, design: .rounded))
+                .foregroundStyle(faction.uiColor)
         }
     }
 }
