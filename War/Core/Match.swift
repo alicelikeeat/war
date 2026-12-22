@@ -35,6 +35,9 @@ public final class Match {
         }
     }
 
+    public var autopilotDebug: String { autopilotController?.debugLine ?? controllers.values.first(where: { $0.profile.counter })?.debugLine ?? "" }
+    public func controllerDebug(_ pid: Int) -> String { controllers[pid]?.debugLine ?? "" }
+
     public func step() {
         world.step()
         autopilotController?.update(world)

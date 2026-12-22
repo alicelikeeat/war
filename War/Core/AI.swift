@@ -64,6 +64,14 @@ public final class AIController {
     private var threatSeenAt = -100.0
     private var searchIndex = 0
     private var safe = true
+    /// 调试用：一行描述当前状态
+    public var debugLine: String {
+        let ph: String
+        switch phase { case .gather: ph = "gather"; case .attack: ph = "attack"; case .regroup: ph = "regroup" }
+        let t = attackTarget.map { "(\(Int($0.x)),\(Int($0.y)))" } ?? "-"
+        let th = lastThreat.map { "(\(Int($0.x)),\(Int($0.y)))@\(Int(threatSeenAt))" } ?? "-"
+        return "phase=\(ph) target=\(t) threat=\(th) seen=\(Int(enemyArmySeen)) safe=\(safe)"
+    }
     private var justDefended = false
     private var defendedValue = 0.0
     private var attackStartedAt = 0.0

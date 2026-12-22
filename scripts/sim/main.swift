@@ -35,6 +35,18 @@ if args.count > 1 && args[1] == "trace" {
                 let bs = w.buildingsOf(p.id).map { "\($0.def.kind)" }.joined(separator: ",")
                 print("t=\(Int(w.time)) p\(p.id) \(p.faction.zh) $\(Int(p.money)) earned=\(Int(p.earned)) power=\(p.powerDrain)/\(p.powerSupply) army=\(army) units=\(us.count) harv=\(harv) heat=\(Int(p.heat)) kills=\(p.kills) losses=\(p.losses) | \(bs)")
             }
+            for p in w.players {
+                let army = w.unitsOf(p.id).filter { $0.isCombat }
+                let c = army.isEmpty ? Vec2.zero : army.map { $0.pos }.reduce(Vec2.zero, +) * (1 / Double(army.count))
+                var orders: [String: Int] = [:]
+                for u in army {
+                    let k: String
+                    switch u.order { case .idle: k = "idle"; case .move: k = "move"; case .attackMove: k = "amove"; case .attack: k = "atk"; case .harvest: k = "harv"; case .hold: k = "hold" }
+                    orders[k, default: 0] += 1
+                }
+                let stuck = army.filter { $0.vel.lengthSq > 0.01 && $0.pos.dist($0.prevPos) < 0.001 }.count
+                print("   p\(p.id) ai[\(m.controllerDebug(p.id))] center=(\(Int(c.x)),\(Int(c.y))) orders=\(orders.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")) stuck=\(stuck)")
+            }
             print("   ticks=\(w.tick) wall=\(String(format: "%.1f", Date().timeIntervalSince(t0)))s")
         }
     }
