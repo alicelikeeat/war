@@ -218,16 +218,17 @@ public enum GameData {
     private static func applyFaction(_ d: inout UnitDef) {
         switch d.faction {
         case .bastion:
-            if d.role == .tank { d.hp *= 1.25; d.speed *= 0.95 }
-            if d.role == .infantry { d.hp *= 1.15 }
+            if d.role == .tank { d.hp *= 1.25; d.speed *= 0.95; d.cost = 650 }
+            if d.role == .infantry { d.hp *= 1.15; d.weapon?.damage = 14 }
+            if d.role == .antiArmor { d.weapon?.damage = 44 }
             if d.role == .special {
                 d.cost = 1300; d.buildTime = 15; d.hp = 1200; d.speed = 1.0; d.radius = 0.6; d.deployable = true
                 d.weapon = Weapon(range: 5, damage: 60, cooldown: 2.0, vs: [0.7, 1.0, 1.0, 1.0])
             }
         case .tide:
-            if d.role == .infantry { d.speed *= 1.3; d.cost = 90; d.hp = 100 }
+            if d.role == .infantry { d.speed *= 1.3; d.cost = 90; d.hp = 100; d.weapon?.damage = 13 }
             if d.role == .harvester { d.moveClass = .amphibious }
-            if d.role == .tank { d.moveClass = .amphibious; d.hp = 450; d.speed = 2.2; d.cost = 650 }
+            if d.role == .tank { d.moveClass = .amphibious; d.hp = 450; d.speed = 2.2; d.cost = 650; d.weapon?.damage = 48 }
             if d.role == .special {
                 d.cost = 900; d.hp = 420; d.armor = .light; d.speed = 2.4; d.burrows = true
                 d.weapon = Weapon(range: 2.0, damage: 85, cooldown: 1.4, vs: [0.8, 1.2, 1.0, 1.0])
@@ -242,7 +243,7 @@ public enum GameData {
                 d.weapon = Weapon(range: 4.5, damage: 58, cooldown: 1.6, vs: [0.6, 1.0, 1.05, 0.8])
             }
         case .canopy:
-            if d.role != .decoy { d.regen = max(d.regen, d.hp * 0.015); d.hp *= 1.1; d.speed *= 0.97 }
+            if d.role != .decoy { d.regen = max(d.regen, d.hp * 0.013); d.hp *= 1.1; d.speed *= 0.97 }
             if d.role == .special {
                 d.cost = 600; d.buildTime = 9; d.hp = 380; d.armor = .light; d.speed = 2.6; d.radius = 0.4
                 d.weapon = Weapon(range: 1.5, damage: 30, cooldown: 0.6, vs: [1.2, 1.0, 0.7, 0.8])
