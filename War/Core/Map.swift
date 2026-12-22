@@ -67,14 +67,16 @@ public final class GameMap {
                 if abs(d + wobble) < 4.2 { setSym(x, y, .water) }
             }
         }
-        // 三处浅滩（陆地单位能过的地方）
+        // 三处浅滩（陆地单位能过的地方）：沿垂直于河的方向整条切过去，不管河怎么弯都能连通
         let fords = [0.25, 0.5, 0.75]
         for f in fords {
             let cx = Int(Double(w) * f), cy = h - 1 - cx
-            for dx in -3...3 { for dy in -3...3 where dx * dx + dy * dy <= 10 {
-                let x = cx + dx, y = cy + dy
-                if m.inBounds(x, y) && m.terrain[m.idx(x, y)] == .water { setSym(x, y, .shallow) }
-            } }
+            for k in -10...10 {
+                for off in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)] {
+                    let x = cx + k + off.0, y = cy + k + off.1
+                    if m.inBounds(x, y) && m.terrain[m.idx(x, y)] == .water { setSym(x, y, .shallow) }
+                }
+            }
         }
         // 岩石簇（避开基地和河）
         let start = Cell(8, 8)
@@ -106,6 +108,40 @@ public final class GameMap {
         oreField(start.x + 22, start.y + 1, 2.8, 500)    // 扩张矿 B
         oreField(w / 2 - 6, h / 2 - 6, 2.0, 900)          // 靠中央的高纯度矿（对称后两片）
         m.startCells = [start, Cell(w - 1 - start.x, h - 1 - start.y)]
+        // 保险：陆路必须连通，不通就沿对角线开一条浅滩路
+        if !m.landConnected(start, m.startCells[1]) {
+            for i in 0..<w {
+                for off in [(0, 0), (1, 0), (0, 1)] {
+                    let x = i + off.0, y = i + off.1
+                    guard m.inBounds(x, y) else { continue }
+                    let t = m.terrain[m.idx(x, y)]
+                    if t == .water { setSym(x, y, .shallow) } else if t == .rock { setSym(x, y, .sand) }
+                }
+            }
+        }
         return m
+    }
+
+    /// 陆地单位能不能从 a 走到 b（只看地形）
+    func landConnected(_ a: Cell, _ b: Cell) -> Bool {
+        var seen = [Bool](repeating: false, count: width * height)
+        var q = [idx(a.x, a.y)]
+        seen[q[0]] = true
+        var head = 0
+        let target = idx(b.x, b.y)
+        while head < q.count {
+            let i = q[head]; head += 1
+            if i == target { return true }
+            let x = i % width, y = i / width
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let nx = x + dx, ny = y + dy
+                guard inBounds(nx, ny) else { continue }
+                let j = idx(nx, ny)
+                if seen[j] { continue }
+                let t = terrain[j]
+                if t == .sand || t == .shallow { seen[j] = true; q.append(j) }
+            }
+        }
+        return false
     }
 }
