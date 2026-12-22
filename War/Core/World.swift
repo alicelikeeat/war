@@ -101,6 +101,13 @@ public final class World {
         return d.prereq.allSatisfy { has(p, $0) } && has(p, .hq)
     }
 
+    /// 当前人口（含排队中的）
+    public func population(_ p: Int) -> Int {
+        let alive = units.reduce(0) { $0 + (($1.owner == p && $1.alive && $1.def.role != .commander && $1.def.role != .decoy) ? 1 : 0) }
+        let queued = players[p].unitQueues.values.reduce(0) { $0 + $1.count }
+        return alive + queued
+    }
+
     public func canTrain(_ p: Int, _ def: UnitDef) -> Bool {
         guard def.role != .commander && def.role != .decoy else { return false }
         if !has(p, def.producedAt) { return false }
@@ -196,7 +203,7 @@ public final class World {
     @discardableResult
     public func queueUnit(_ p: Int, _ def: UnitDef) -> Bool {
         let pl = players[p]
-        guard canTrain(p, def), pl.money >= Double(def.cost) else { return false }
+        guard canTrain(p, def), pl.money >= Double(def.cost), population(p) < GameData.unitCap else { return false }
         let k = def.producedAt
         guard (pl.unitQueues[k]?.count ?? 0) < 8 else { return false }
         pl.money -= Double(def.cost); pl.spent += Double(def.cost)

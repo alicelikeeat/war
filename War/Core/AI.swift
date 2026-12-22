@@ -64,6 +64,8 @@ public final class AIController {
     private var threatSeenAt = -100.0
     private var searchIndex = 0
     private var safe = true
+    private var justDefended = false
+    private var defendedValue = 0.0
     private var attackStartedAt = 0.0
 
     public init(playerId: Int, profile: AIProfile, seed: UInt64) {
@@ -158,7 +160,7 @@ public final class AIController {
         if n(.barracks) == 0 { return want(.barracks) }
         if n(.factory) == 0 { return want(.factory) }
         if n(.refinery) < 2 && profile.maxRefineries >= 2 { return want(.refinery) }
-        let threatened = enemyArmySeen > 800 || w.time > 300
+        let threatened = enemyArmySeen > 800 || w.time > 300 || profile.counter
         if n(.turret) < min(1, profile.maxTurrets) && threatened { return want(.turret) }
         if !safe && p.money < 2500 { return n(.turret) < profile.maxTurrets && threatened ? want(.turret) : nil }
         if n(.radar) == 0 { return want(.radar) }
@@ -329,9 +331,13 @@ public final class AIController {
                 threat = threat.map { ($0 + u.pos) * 0.5 } ?? u.pos
             }
         }
+        if threat == nil && defendedValue > 1500 && w.time - threatSeenAt < 8 {
+            justDefended = true; defendedValue = 0
+        }
         if let t = threat, doDefense {
             lastThreat = t
             threatSeenAt = w.time
+            defendedValue = max(defendedValue, threatValue)
             let defenders = army.filter { $0.pos.dist(t) < 26 && !($0.def.role == .commander && profile.protectCommander && $0.hp < $0.maxHp * 0.35) }
             // 小股骚扰只派一部分
             var sent = 0.0
@@ -350,7 +356,8 @@ public final class AIController {
 
         guard doOffense else { return }
         let enemyBase = enemyBaseGuess(w)
-        let rally = base + (enemyBase - base).normalized * 9
+        let rally = base + (enemyBase - base).normalized * (w.time < 360 ? 6 : 9)
+        let pop = w.population(playerId)
 
         switch phase {
         case .gather, .regroup:
@@ -358,8 +365,14 @@ public final class AIController {
                 if u.deployed { if threat == nil { w.commandDeploy([u.id], deploy: false) } else { continue } }
                 if u.pos.dist(rally) > 4 { w.commandMove([u.id], to: rally, attackMove: true) }
             }
-            let needed = max(profile.attackValue * (w.time < 420 ? 0.8 : 1.0), enemyArmySeen * profile.attackRatio)
-            if armyValue >= needed || (w.time > 1200 && armyValue > 2000) || (w.player(playerId).money < 200 && armyValue > profile.attackValue * 0.6 && w.time > 600) {
+            var needed = max(profile.attackValue * (w.time < 420 ? 0.8 : 1.0), enemyArmySeen * profile.attackRatio)
+            // 最强档开局先稳住，不急着送
+            if profile.counter && w.time < 300 { needed = max(needed, enemyArmySeen * 1.5, profile.attackValue) }
+            // 刚打退一波进攻：趁对面空虚反推
+            if profile.counter && justDefended && armyValue > profile.attackValue * 0.55 { needed = 0 }
+            let maxed = pop >= GameData.unitCap - 4
+            if armyValue >= needed || maxed || (w.time > 900 && armyValue > enemyArmySeen * 0.9 && armyValue > 3000) || (w.time > 1200 && armyValue > 2000) || (w.player(playerId).money < 200 && armyValue > profile.attackValue * 0.6 && w.time > 600) {
+                justDefended = false
                 phase = .attack
                 attackStartedAt = w.time
                 attackTarget = pickTarget(w)

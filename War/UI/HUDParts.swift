@@ -17,6 +17,11 @@ struct ResourceCapsule: View {
                 Image(systemName: "bolt.fill").foregroundStyle(low ? .orange : .green)
                 PowerBar(supply: h.powerSupply, drain: h.powerDrain).frame(width: 54, height: 8)
             }
+            HStack(spacing: 3) {
+                Image(systemName: "person.2.fill").font(.caption2)
+                Text("\(h.pop)/\(GameData.unitCap)").font(.caption.monospacedDigit())
+            }
+            .foregroundStyle(h.pop >= GameData.unitCap ? Color.orange : Color.secondary)
             Text(String(format: "%d:%02d", h.time / 60, h.time % 60)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12).padding(.vertical, 7)

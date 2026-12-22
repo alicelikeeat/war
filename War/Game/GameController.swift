@@ -32,6 +32,7 @@ struct SelectionInfo: Equatable {
 
 struct HUDSnapshot: Equatable {
     var money = 0
+    var pop = 0
     var powerSupply = 0
     var powerDrain = 0
     var heat = 0.0
@@ -215,6 +216,7 @@ final class GameSession: ObservableObject {
         let p = w.player(me)
         var s = HUDSnapshot()
         s.money = Int(p.money)
+        s.pop = w.population(me)
         s.powerSupply = p.powerSupply
         s.powerDrain = p.powerDrain
         s.heat = p.heat

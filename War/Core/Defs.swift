@@ -225,7 +225,7 @@ public enum GameData {
                 d.weapon = Weapon(range: 5, damage: 60, cooldown: 2.0, vs: [0.7, 1.0, 1.0, 1.0])
             }
         case .tide:
-            if d.role == .infantry { d.speed *= 1.3; d.cost = 80; d.hp = 90 }
+            if d.role == .infantry { d.speed *= 1.3; d.cost = 90; d.hp = 90 }
             if d.role == .harvester { d.moveClass = .amphibious }
             if d.role == .tank { d.moveClass = .amphibious; d.hp = 390; d.speed = 2.2; d.cost = 650 }
             if d.role == .special {
@@ -296,4 +296,6 @@ public enum GameData {
 
     /// 建造范围：新建筑中心到任一己方建筑中心的最大距离。
     public static let buildRadius = 8.0
+    /// 人口上限（不含指挥官和分身）：控制发热，也逼着攒满的一方出击
+    public static let unitCap = 70
 }
