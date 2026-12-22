@@ -101,7 +101,14 @@ struct WorldMapView: View {
                     }
                     if s.won || s.lost { EndBanner(won: s.won, onExit: onExit) }
                 }
-                .onAppear { if mapImage == nil { WorldMapView.renderAsync(a, s) { mapImage = $0 } } }
+                .onAppear {
+                    if mapImage == nil { WorldMapView.renderAsync(a, s) { mapImage = $0 } }
+                    // 竖屏一开始放大一点，镜头对准自己的首都
+                    if zoom == 1 && geo.size.height > geo.size.width {
+                        zoom = 1.8
+                        center = a.cities[a.countries[s.player].capital].pos
+                    }
+                }
                 .onChange(of: s.owner) { _, _ in WorldMapView.renderAsync(a, s) { mapImage = $0 } }
                 .onChange(of: s.seed) { _, _ in mapImage = nil; WorldMapView.renderAsync(a, s) { mapImage = $0 } }
             } else {
@@ -260,7 +267,7 @@ private struct MapCanvas: View {
                     guard !mine.isEmpty else { continue }
                     let cx = mine.reduce(0.0) { $0 + $1.pos.x } / Double(mine.count), cy = mine.reduce(0.0) { $0 + $1.pos.y } / Double(mine.count)
                     let t = Text(L(co.zh, co.en)).font(.system(size: 13, weight: .heavy, design: .rounded)).foregroundStyle(.white.opacity(0.92))
-                    ctx.draw(t, at: sp(WPoint(cx, cy - 90)))
+                    ctx.draw(t, at: sp(WPoint(cx, cy)))
                 }
             }
             // 城市
@@ -294,7 +301,7 @@ private struct MapCanvas: View {
                 if c.id == selected {
                     ctx.stroke(Path(ellipseIn: CGRect(x: p.x - r - 9, y: p.y - r - 9, width: (r + 9) * 2, height: (r + 9) * 2)), with: .color(.white), lineWidth: 2)
                 }
-                if level >= 1 || c.capital {
+                if level >= 1 {
                     let label = Text(L(c.zh, c.en)).font(.system(size: level == 2 ? 13 : 11, weight: c.capital ? .bold : .semibold)).foregroundStyle(.white)
                     ctx.draw(label, at: CGPoint(x: p.x, y: p.y - r - 10))
                 }

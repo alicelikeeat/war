@@ -74,7 +74,7 @@ public final class WorldAtlas {
         let nx = x / WorldAtlas.widthKm - 0.5, ny = y / WorldAtlas.heightKm - 0.5
         let r = (nx * nx * 1.1 + ny * ny * 2.0).squareRoot()
         let n = GameMap.valueNoise(x / 520, y / 520, seed) * 0.55 + GameMap.valueNoise(x / 190, y / 190, seed ^ 0x77) * 0.3 + GameMap.valueNoise(x / 70, y / 70, seed ^ 0x99) * 0.15
-        return n + 0.58 - r * 1.25
+        return n + 0.6 - r * 1.4
     }
     public func isLand(_ x: Double, _ y: Double) -> Bool { height(x, y) > 0.5 }
 
