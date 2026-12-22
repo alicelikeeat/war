@@ -63,6 +63,15 @@ jobs:
           xcrun simctl terminate "$UDID" com.alicelikeeat.war
           xcrun simctl launch "$UDID" com.alicelikeeat.war -landscape; sleep 12
           xcrun simctl io "$UDID" screenshot shots/5-menu-landscape.png
+          xcrun simctl terminate "$UDID" com.alicelikeeat.war
+          xcrun simctl launch "$UDID" com.alicelikeeat.war -world; sleep 15
+          xcrun simctl io "$UDID" screenshot shots/6-world-portrait.png
+          xcrun simctl terminate "$UDID" com.alicelikeeat.war
+          xcrun simctl launch "$UDID" com.alicelikeeat.war -world -landscape; sleep 15
+          xcrun simctl io "$UDID" screenshot shots/7-world-landscape.png
+          xcrun simctl terminate "$UDID" com.alicelikeeat.war
+          xcrun simctl launch "$UDID" com.alicelikeeat.war -autostart -endless; sleep 150
+          xcrun simctl io "$UDID" screenshot shots/8-endless-portrait.png
           ls -la shots
           # 崩溃日志
           ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i war || true

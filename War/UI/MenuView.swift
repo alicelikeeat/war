@@ -6,11 +6,19 @@ struct GameConfig: Equatable {
     var difficulty: Difficulty
     var autopilot: AutopilotLevel
     var seed: UInt64
+    var mapMode: MapMode = .classic
+    var style: MapStyle = .classic
+    /// 世界地图模式里打的是哪座城（nil = 遭遇战）
+    var campaignCity: Int? = nil
+    var campaignSeed: UInt64? = nil
 }
 
 struct MenuView: View {
     @EnvironmentObject var settings: GameSettings
     let onStart: (GameConfig) -> Void
+    let onWorld: (Faction, Difficulty, Bool) -> Void   // 阵营、难度、是否新开
+    let hasCampaign: Bool
+    @State private var mapMode: MapMode = .classic
     @State private var faction: Faction = .bastion
     @State private var enemy: Int = -1          // -1 = 随机
     @State private var difficulty: Difficulty = .normal
@@ -30,9 +38,14 @@ struct MenuView: View {
                             FactionPicker(selected: $faction)
                         }
                         .frame(maxWidth: .infinity)
-                        SetupPanel(enemy: $enemy, difficulty: $difficulty, autopilot: $autopilot, faction: faction,
-                                   start: start, settings: { showSettings = true })
-                            .frame(width: min(340, geo.size.width * 0.36))
+                        ScrollView(showsIndicators: false) {
+                            VStack(spacing: 12) {
+                                SetupPanel(enemy: $enemy, difficulty: $difficulty, autopilot: $autopilot, mapMode: $mapMode, faction: faction,
+                                           start: start, settings: { showSettings = true })
+                                WorldModeCard(faction: faction, hasCampaign: hasCampaign, onNew: { onWorld(faction, difficulty, true) }, onContinue: { onWorld(faction, difficulty, false) })
+                            }
+                        }
+                        .frame(width: min(340, geo.size.width * 0.36))
                     }
                     .padding(.horizontal, 28).padding(.vertical, 18)
                 } else {
@@ -40,8 +53,9 @@ struct MenuView: View {
                         VStack(alignment: .leading, spacing: 16) {
                             TitleBlock()
                             FactionPicker(selected: $faction)
-                            SetupPanel(enemy: $enemy, difficulty: $difficulty, autopilot: $autopilot, faction: faction,
+                            SetupPanel(enemy: $enemy, difficulty: $difficulty, autopilot: $autopilot, mapMode: $mapMode, faction: faction,
                                        start: start, settings: { showSettings = true })
+                            WorldModeCard(faction: faction, hasCampaign: hasCampaign, onNew: { onWorld(faction, difficulty, true) }, onContinue: { onWorld(faction, difficulty, false) })
                         }
                         .padding(20)
                     }
@@ -64,7 +78,36 @@ struct MenuView: View {
         settings.lastEnemy = enemy
         settings.lastDifficulty = difficulty.rawValue
         let e = enemy >= 0 ? Faction(rawValue: enemy)! : Faction.allCases.randomElement()!
-        onStart(GameConfig(myFaction: faction, enemyFaction: e, difficulty: difficulty, autopilot: autopilot, seed: UInt64.random(in: 1...UInt64(Int32.max))))
+        var cfg = GameConfig(myFaction: faction, enemyFaction: e, difficulty: difficulty, autopilot: autopilot, seed: UInt64.random(in: 1...UInt64(Int32.max)))
+        cfg.mapMode = mapMode
+        onStart(cfg)
+    }
+}
+
+/// 世界地图模式入口
+private struct WorldModeCard: View {
+    let faction: Faction
+    let hasCampaign: Bool
+    let onNew: () -> Void
+    let onContinue: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "globe.asia.australia.fill").font(.title3)
+                Text(L("世界地图", "World map")).font(.title3.weight(.bold))
+            }
+            Text(L("一块虚构大陆，七个虚构国家。从世界缩放到国家、再到城市，一城一城打下来；每座城按自己的地形生成战场。", "A fictional continent with seven fictional nations. Zoom from world to country to city and take them one by one; each city has its own battlefield."))
+                .font(.caption).foregroundStyle(.secondary)
+            if hasCampaign {
+                Button(action: onContinue) { Label(L("继续战役", "Continue"), systemImage: "arrow.right.circle.fill").frame(maxWidth: .infinity).padding(.vertical, 12) }
+                    .liveGlass(.capsule, tint: faction.uiColor).pressBounce()
+            }
+            Button(action: onNew) { Label(hasCampaign ? L("重新开始", "New campaign") : L("开始战役", "Start campaign"), systemImage: "flag.fill").frame(maxWidth: .infinity).padding(.vertical, 12) }
+                .liveGlass(.capsule, tint: hasCampaign ? nil : faction.uiColor).pressBounce()
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+        .drawnGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 }
 
@@ -141,6 +184,7 @@ private struct SetupPanel: View {
     @Binding var enemy: Int
     @Binding var difficulty: Difficulty
     @Binding var autopilot: AutopilotLevel
+    @Binding var mapMode: MapMode
     let faction: Faction
     let start: () -> Void
     let settings: () -> Void
@@ -148,6 +192,15 @@ private struct SetupPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L("遭遇战", "Skirmish")).font(.title3.weight(.bold))
+            Picker("", selection: $mapMode) {
+                Text(L("经典地图", "Classic")).tag(MapMode.classic)
+                Text(L("无尽地图", "Endless")).tag(MapMode.infinite)
+            }
+            .pickerStyle(.segmented)
+            if mapMode == .infinite {
+                Text(L("地图没有边界：往外走就会长出新地形和更富的矿。", "No borders: explore outward and new land with richer ore appears."))
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
             Text(L("对手阵营", "Opponent")).font(.caption).foregroundStyle(.secondary)
             Picker("", selection: $enemy) {
                 Text(L("随机", "Random")).tag(-1)

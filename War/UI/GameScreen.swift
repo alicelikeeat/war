@@ -171,11 +171,18 @@ private struct GameOverOverlay: View {
                     stat(L("采砂", "Mined"), "\(Int(p.earned))")
                 }
                 .padding(.vertical, 6)
-                HStack(spacing: 12) {
-                    Button { session.restart() } label: { Text(L("再来一局", "Rematch")).padding(.horizontal, 18).padding(.vertical, 12) }
+                if session.config.campaignCity != nil {
+                    Text(won ? L("这座城归我们了", "The city is ours") : L("没能拿下，回世界地图重新部署", "Regroup on the world map"))
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button(action: onExit) { Text(L("回到世界地图", "Back to world map")).padding(.horizontal, 18).padding(.vertical, 12) }
                         .liveGlass(Capsule(), tint: won ? .yellow : nil).pressBounce()
-                    Button(action: onExit) { Text(L("返回", "Back")).padding(.horizontal, 18).padding(.vertical, 12) }
-                        .pressBounce()
+                } else {
+                    HStack(spacing: 12) {
+                        Button { session.restart() } label: { Text(L("再来一局", "Rematch")).padding(.horizontal, 18).padding(.vertical, 12) }
+                            .liveGlass(Capsule(), tint: won ? .yellow : nil).pressBounce()
+                        Button(action: onExit) { Text(L("返回", "Back")).padding(.horizontal, 18).padding(.vertical, 12) }
+                            .pressBounce()
+                    }
                 }
             }
             .padding(26)

@@ -415,7 +415,6 @@ final class TextureBank {
                     }
                 }
             }
-            }
         }
     }
 

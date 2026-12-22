@@ -1,0 +1,421 @@
+import SwiftUI
+
+/// 世界地图模式的进度：虚构大陆 + 占领情况，存在本机。
+final class CampaignStore: ObservableObject {
+    @Published var state: CampaignState?
+    private(set) var atlas: WorldAtlas?
+    private static let key = "campaign.v1"
+
+    init() {
+        if let d = UserDefaults.standard.data(forKey: CampaignStore.key), let s = try? JSONDecoder().decode(CampaignState.self, from: d) {
+            atlas = WorldAtlas(seed: s.seed)
+            state = s
+        }
+    }
+
+    var hasSave: Bool { state != nil && !(state!.won || state!.lost) }
+
+    func newCampaign(faction: Faction, difficulty: Difficulty) {
+        let seed = UInt64.random(in: 1...UInt64(Int32.max))
+        let a = WorldAtlas(seed: seed)
+        let home = a.countries.first { $0.faction == faction }?.id ?? 0
+        atlas = a
+        state = CampaignState(seed: seed, player: home, atlas: a, difficulty: difficulty)
+        state?.log.append(L("你成为\(a.countries[home].zh)的统帅。先从相邻的城市打起。", "You now lead \(a.countries[home].en). Start with a neighboring city."))
+        save()
+    }
+
+    func resolve(city: Int, won: Bool) {
+        guard var s = state, let a = atlas else { return }
+        s.resolve(city: city, won: won, atlas: a, isZh: L10n.isZh)
+        state = s
+        save()
+    }
+
+    func save() {
+        guard let s = state, let d = try? JSONEncoder().encode(s) else { return }
+        UserDefaults.standard.set(d, forKey: CampaignStore.key)
+    }
+}
+
+/// 世界地图：从整块大陆缩放到国家、再到城市，逐城作战。国家和城市全部虚构。
+struct WorldMapView: View {
+    @ObservedObject var store: CampaignStore
+    let onBattle: (Int) -> Void
+    let onExit: () -> Void
+
+    @State private var zoom: CGFloat = 1
+    @State private var center = WPoint(WorldAtlas.widthKm / 2, WorldAtlas.heightKm / 2)
+    @State private var pinchStart: CGFloat? = nil
+    @State private var dragStart: WPoint? = nil
+    @State private var selected: Int? = nil
+    @State private var mapImage: UIImage? = nil
+
+    static let countryColors: [Color] = [
+        Color(red: 1.0, green: 0.54, blue: 0.24), Color(red: 0.18, green: 0.78, blue: 0.94), Color(red: 0.65, green: 0.42, blue: 1.0),
+        Color(red: 0.36, green: 0.77, blue: 0.35), Color(red: 1.0, green: 0.31, blue: 0.71), Color(red: 0.78, green: 0.7, blue: 0.55),
+        Color(red: 1.0, green: 0.79, blue: 0.29),
+    ]
+    static let countryRGB: [(CGFloat, CGFloat, CGFloat)] = [(1.0, 0.54, 0.24), (0.18, 0.78, 0.94), (0.65, 0.42, 1.0), (0.36, 0.77, 0.35),
+                                                           (1.0, 0.31, 0.71), (0.78, 0.7, 0.55), (1.0, 0.79, 0.29)]
+
+    var body: some View {
+        GeometryReader { geo in
+            if let a = store.atlas, let s = store.state {
+                let base = min(geo.size.width / WorldAtlas.widthKm, geo.size.height / WorldAtlas.heightKm)
+                let k = base * zoom
+                ZStack {
+                    Color(red: 0.05, green: 0.13, blue: 0.2).ignoresSafeArea()
+                    MapCanvas(atlas: a, state: s, image: mapImage, center: center, k: k, zoom: zoom, selected: selected)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .gesture(dragGesture(k: k))
+                        .simultaneousGesture(pinchGesture())
+                        .simultaneousGesture(SpatialTapGesture().onEnded { v in tap(v.location, size: geo.size, k: k, atlas: a) })
+                    VStack(spacing: 0) {
+                        TopBar(atlas: a, state: s, level: level, center: center, selected: selected, onExit: onExit)
+                        Spacer(minLength: 0)
+                        HStack(alignment: .bottom) {
+                            ScaleBar(k: k)
+                            Spacer()
+                            ZoomButtons(zoom: $zoom)
+                        }
+                        .padding(.horizontal, 14).padding(.bottom, 8)
+                        if let c = selected {
+                            CityCard(atlas: a, state: s, city: c, onBattle: { onBattle(c) }, onFocus: { focus(c, a) }, onClose: { selected = nil })
+                                .frame(maxWidth: 520)
+                                .padding(.horizontal, 12).padding(.bottom, 8)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    if s.won || s.lost { EndBanner(won: s.won, onExit: onExit) }
+                }
+                .onAppear { if mapImage == nil { mapImage = WorldMapView.render(a, s) } }
+                .onChange(of: s.owner) { _, _ in mapImage = WorldMapView.render(a, s) }
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: selected)
+    }
+
+    /// 比例尺档位：世界 → 国家 → 城市
+    private var level: Int { zoom < 2.2 ? 0 : (zoom < 5 ? 1 : 2) }
+
+    private func dragGesture(k: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { v in
+                if dragStart == nil { dragStart = center }
+                guard let st = dragStart else { return }
+                center = clampCenter(WPoint(st.x - Double(v.translation.width / k), st.y - Double(v.translation.height / k)))
+            }
+            .onEnded { _ in dragStart = nil }
+    }
+
+    private func pinchGesture() -> some Gesture {
+        MagnifyGesture()
+            .onChanged { v in
+                if pinchStart == nil { pinchStart = zoom }
+                zoom = min(14, max(1, (pinchStart ?? 1) * v.magnification))
+            }
+            .onEnded { _ in pinchStart = nil }
+    }
+
+    private func clampCenter(_ p: WPoint) -> WPoint {
+        WPoint(min(max(p.x, 0), WorldAtlas.widthKm), min(max(p.y, 0), WorldAtlas.heightKm))
+    }
+
+    private func tap(_ pt: CGPoint, size: CGSize, k: CGFloat, atlas: WorldAtlas) {
+        var best: Int? = nil, bd: CGFloat = 30
+        for c in atlas.cities {
+            let sp = MapCanvas.screen(c.pos, center: center, k: k, size: size)
+            let d = hypot(sp.x - pt.x, sp.y - pt.y)
+            if d < bd { bd = d; best = c.id }
+        }
+        selected = best
+    }
+
+    private func focus(_ c: Int, _ a: WorldAtlas) {
+        withAnimation(.easeInOut(duration: 0.5)) {
+            center = a.cities[c].pos
+            zoom = max(zoom, 6)
+        }
+    }
+
+    /// 国家版图底图（420×280，开局和占领变化时重画一次）
+    static func render(_ a: WorldAtlas, _ s: CampaignState) -> UIImage {
+        let W = 420, H = 280
+        let sx = WorldAtlas.widthKm / Double(W), sy = WorldAtlas.heightKm / Double(H)
+        var owner = [Int](repeating: -1, count: W * H)
+        for y in 0..<H { for x in 0..<W { owner[y * W + x] = a.countryAt((Double(x) + 0.5) * sx, (Double(y) + 0.5) * sy, owners: s.owner) } }
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: fmt).image { ctx in
+            let c = ctx.cgContext
+            for y in 0..<H {
+                for x in 0..<W {
+                    let o = owner[y * W + x]
+                    let col: UIColor
+                    if o < 0 {
+                        let h = a.height((Double(x) + 0.5) * sx, (Double(y) + 0.5) * sy)
+                        let shallow = h > 0.42
+                        col = shallow ? UIColor(red: 0.12, green: 0.32, blue: 0.42, alpha: 1) : UIColor(red: 0.06, green: 0.16, blue: 0.25, alpha: 1)
+                    } else {
+                        let rgb = countryRGB[o % countryRGB.count]
+                        let border = (x > 0 && owner[y * W + x - 1] != o) || (y > 0 && owner[(y - 1) * W + x] != o)
+                            || (x < W - 1 && owner[y * W + x + 1] != o) || (y < H - 1 && owner[(y + 1) * W + x] != o)
+                        let h = CGFloat(a.height((Double(x) + 0.5) * sx, (Double(y) + 0.5) * sy))
+                        let shade = 0.5 + min(0.25, (h - 0.5) * 0.6)
+                        let mine = o == s.player
+                        let k: CGFloat = border ? 0.25 : (mine ? shade + 0.12 : shade)
+                        col = UIColor(red: rgb.0 * k + 0.08, green: rgb.1 * k + 0.07, blue: rgb.2 * k + 0.05, alpha: 1)
+                    }
+                    c.setFillColor(col.cgColor)
+                    c.fill(CGRect(x: x, y: y, width: 1, height: 1))
+                }
+            }
+        }
+    }
+}
+
+// MARK: 地图本体
+
+private struct MapCanvas: View {
+    let atlas: WorldAtlas
+    let state: CampaignState
+    let image: UIImage?
+    let center: WPoint
+    let k: CGFloat
+    let zoom: CGFloat
+    let selected: Int?
+
+    static func screen(_ p: WPoint, center: WPoint, k: CGFloat, size: CGSize) -> CGPoint {
+        CGPoint(x: size.width / 2 + CGFloat(p.x - center.x) * k, y: size.height / 2 + CGFloat(p.y - center.y) * k)
+    }
+
+    var body: some View {
+        Canvas { ctx, size in
+            func sp(_ p: WPoint) -> CGPoint { MapCanvas.screen(p, center: center, k: k, size: size) }
+            // 底图
+            if let img = image {
+                let o = sp(WPoint(0, 0)), e = sp(WPoint(WorldAtlas.widthKm, WorldAtlas.heightKm))
+                ctx.draw(Image(uiImage: img).interpolation(.medium), in: CGRect(x: o.x, y: o.y, width: e.x - o.x, height: e.y - o.y))
+            }
+            let level = zoom < 2.2 ? 0 : (zoom < 5 ? 1 : 2)
+            // 道路
+            var roads = Path()
+            for c in atlas.cities { for n in c.neighbors where n > c.id {
+                roads.move(to: sp(c.pos)); roads.addLine(to: sp(atlas.cities[n].pos))
+            } }
+            ctx.stroke(roads, with: .color(.white.opacity(level == 0 ? 0.12 : 0.28)), style: StrokeStyle(lineWidth: level == 2 ? 2 : 1, dash: [4, 4]))
+            // 可以进攻的路线高亮
+            var front = Path()
+            for c in atlas.cities where state.owner[c.id] == state.player { for n in c.neighbors where state.owner[n] != state.player {
+                front.move(to: sp(c.pos)); front.addLine(to: sp(atlas.cities[n].pos))
+            } }
+            ctx.stroke(front, with: .color(Color(red: 1, green: 0.85, blue: 0.4).opacity(0.55)), style: StrokeStyle(lineWidth: level == 0 ? 1.2 : 2, dash: [6, 4]))
+            // 国家名（世界档）
+            if level == 0 {
+                for co in atlas.countries where state.alive(co.id) {
+                    let mine = atlas.cities.filter { state.owner[$0.id] == co.id }
+                    guard !mine.isEmpty else { continue }
+                    let cx = mine.reduce(0.0) { $0 + $1.pos.x } / Double(mine.count), cy = mine.reduce(0.0) { $0 + $1.pos.y } / Double(mine.count)
+                    let t = Text(L(co.zh, co.en)).font(.system(size: 13, weight: .heavy, design: .rounded)).foregroundStyle(.white.opacity(0.92))
+                    ctx.draw(t, at: sp(WPoint(cx, cy - 90)))
+                }
+            }
+            // 城市
+            for c in atlas.cities {
+                let p = sp(c.pos)
+                guard p.x > -40 && p.y > -40 && p.x < size.width + 40 && p.y < size.height + 40 else { continue }
+                let o = state.owner[c.id]
+                let col = WorldMapView.countryColors[o % WorldMapView.countryColors.count]
+                let r: CGFloat = (c.capital ? 7 : 4.5) * (level == 2 ? 1.6 : (level == 1 ? 1.25 : 1))
+                if let left = state.threats[c.id] {
+                    ctx.stroke(Path(ellipseIn: CGRect(x: p.x - r - 6, y: p.y - r - 6, width: (r + 6) * 2, height: (r + 6) * 2)), with: .color(.red), lineWidth: 2.5)
+                    if level > 0 { ctx.draw(Text(L("反攻 \(left)", "Siege \(left)")).font(.caption2.weight(.bold)).foregroundStyle(.red), at: CGPoint(x: p.x, y: p.y + r + 16)) }
+                }
+                if state.canAttack(c.id, atlas) {
+                    ctx.stroke(Path(ellipseIn: CGRect(x: p.x - r - 4, y: p.y - r - 4, width: (r + 4) * 2, height: (r + 4) * 2)), with: .color(Color(red: 1, green: 0.85, blue: 0.4)), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                }
+                if c.capital {
+                    var star = Path()
+                    for i in 0..<10 {
+                        let a = -Double.pi / 2 + Double(i) * .pi / 5
+                        let rr = i % 2 == 0 ? r * 1.4 : r * 0.6
+                        let q = CGPoint(x: p.x + CGFloat(cos(a)) * rr, y: p.y + CGFloat(sin(a)) * rr)
+                        if i == 0 { star.move(to: q) } else { star.addLine(to: q) }
+                    }
+                    star.closeSubpath()
+                    ctx.fill(star, with: .color(col)); ctx.stroke(star, with: .color(.white), lineWidth: 1.2)
+                } else {
+                    ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(col))
+                    ctx.stroke(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(o == state.player ? 1 : 0.6)), lineWidth: o == state.player ? 1.6 : 1)
+                }
+                if c.id == selected {
+                    ctx.stroke(Path(ellipseIn: CGRect(x: p.x - r - 9, y: p.y - r - 9, width: (r + 9) * 2, height: (r + 9) * 2)), with: .color(.white), lineWidth: 2)
+                }
+                if level >= 1 || c.capital {
+                    let label = Text(L(c.zh, c.en)).font(.system(size: level == 2 ? 13 : 11, weight: c.capital ? .bold : .semibold)).foregroundStyle(.white)
+                    ctx.draw(label, at: CGPoint(x: p.x, y: p.y - r - 10))
+                }
+                if level == 2 {
+                    let info = Text(L(c.terrain.zh, c.terrain.en) + " · " + String(repeating: "★", count: c.tier)).font(.system(size: 10)).foregroundStyle(.white.opacity(0.75))
+                    ctx.draw(info, at: CGPoint(x: p.x, y: p.y + r + 10))
+                }
+            }
+        }
+    }
+}
+
+// MARK: 顶栏、比例尺、缩放、城市卡片
+
+private struct TopBar: View {
+    let atlas: WorldAtlas
+    let state: CampaignState
+    let level: Int
+    let center: WPoint
+    let selected: Int?
+    let onExit: () -> Void
+
+    var body: some View {
+        let mine = state.owner.filter { $0 == state.player }.count
+        let here = atlas.countryAt(center.x, center.y, owners: state.owner)
+        let levelName = [L("世界", "World"), L("国家", "Country"), L("城市", "City")][level]
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Button(action: onExit) { Image(systemName: "chevron.left").font(.headline).frame(width: 40, height: 40) }
+                    .liveGlass(.circle, tint: nil).pressBounce()
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L("世界地图 · 第 \(state.turn) 回合", "World map · Turn \(state.turn)")).font(.headline)
+                    Text(L("\(atlas.countries[state.player].zh) · \(mine)/\(atlas.cities.count) 座城", "\(atlas.countries[state.player].en) · \(mine)/\(atlas.cities.count) cities"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 6) {
+                Text(levelName).font(.caption.weight(.bold))
+                if level >= 1, here >= 0 {
+                    Image(systemName: "chevron.right").font(.caption2)
+                    Text(L(atlas.countries[here].zh, atlas.countries[here].en)).font(.caption)
+                }
+                if level >= 2, let s = selected {
+                    Image(systemName: "chevron.right").font(.caption2)
+                    Text(L(atlas.cities[s].zh, atlas.cities[s].en)).font(.caption)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .drawnGlass(Capsule())
+            if let last = state.log.last {
+                Text(last).font(.caption).lineLimit(2)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .drawnGlass(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .padding(.horizontal, 14).padding(.top, 6)
+    }
+}
+
+private struct ScaleBar: View {
+    let k: CGFloat     // 每公里多少点
+    var body: some View {
+        let nice: [Double] = [20, 50, 100, 200, 500, 1000, 2000]
+        let km = nice.first { CGFloat($0) * k >= 70 } ?? 2000
+        let w = CGFloat(km) * k
+        VStack(alignment: .leading, spacing: 3) {
+            Text(L("\(Int(km)) 公里", "\(Int(km)) km")).font(.caption2.weight(.semibold))
+            ZStack(alignment: .leading) {
+                Rectangle().fill(.white).frame(width: w, height: 3)
+                HStack(spacing: 0) {
+                    Rectangle().fill(.white).frame(width: 2, height: 9)
+                    Spacer(minLength: 0)
+                    Rectangle().fill(.white).frame(width: 2, height: 9)
+                }
+                .frame(width: w)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .drawnGlass(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+private struct ZoomButtons: View {
+    @Binding var zoom: CGFloat
+    var body: some View {
+        VStack(spacing: 8) {
+            Button { withAnimation(.easeInOut(duration: 0.3)) { zoom = min(14, zoom * 1.8) } } label: { Image(systemName: "plus").frame(width: 40, height: 40) }
+                .liveGlass(.circle, tint: nil).pressBounce()
+            Button { withAnimation(.easeInOut(duration: 0.3)) { zoom = max(1, zoom / 1.8) } } label: { Image(systemName: "minus").frame(width: 40, height: 40) }
+                .liveGlass(.circle, tint: nil).pressBounce()
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+private struct CityCard: View {
+    let atlas: WorldAtlas
+    let state: CampaignState
+    let city: Int
+    let onBattle: () -> Void
+    let onFocus: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        let c = atlas.cities[city]
+        let o = state.owner[city]
+        let co = atlas.countries[o]
+        let mine = o == state.player
+        let canAttack = state.canAttack(city, atlas)
+        let threat = state.threats[city]
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(L(c.zh, c.en)).font(.title3.weight(.bold))
+                if c.capital { Text(L("首都", "Capital")).font(.caption.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(.yellow.opacity(0.3))) }
+                Spacer()
+                Button(action: onClose) { Image(systemName: "xmark").font(.subheadline.weight(.bold)).frame(width: 30, height: 30) }
+            }
+            Text(L(co.zh, co.en) + " · " + co.faction.name).font(.subheadline).foregroundStyle(WorldMapView.countryColors[o % WorldMapView.countryColors.count])
+            HStack(spacing: 14) {
+                Label(L(c.terrain.zh, c.terrain.en), systemImage: c.terrain.symbol)
+                Label(L("\(c.population) 万人", "\(c.population)0k"), systemImage: "person.2.fill")
+                Label(String(repeating: "★", count: c.tier), systemImage: "shield.fill")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            Group {
+                if let t = threat { Text(L("\(atlas.countries[enemyNear(c)].zh)正在反攻，\(t) 回合内去守城，不然会失守。", "Under attack. Defend within \(t) turns or it falls.")) }
+                else if mine { Text(L("我方城市。", "Our city.")) }
+                else if canAttack { Text(L("和我方城市相邻，可以进攻。地图按这座城的地形生成。", "Next to our territory. The battle map follows this city's terrain.")) }
+                else { Text(L("先打下和它相邻的城市，才能进攻这里。", "Take a neighboring city first.")) }
+            }
+            .font(.caption)
+            HStack(spacing: 10) {
+                if threat != nil {
+                    Button(action: onBattle) { Label(L("去守城", "Defend"), systemImage: "shield.lefthalf.filled").frame(maxWidth: .infinity).padding(.vertical, 12) }
+                        .liveGlass(.capsule, tint: .red).pressBounce()
+                } else if canAttack {
+                    Button(action: onBattle) { Label(L("进攻", "Attack"), systemImage: "flag.fill").frame(maxWidth: .infinity).padding(.vertical, 12) }
+                        .liveGlass(.capsule, tint: co.faction.uiColor).pressBounce()
+                }
+                Button(action: onFocus) { Label(L("放大", "Zoom in"), systemImage: "plus.magnifyingglass").padding(.vertical, 12).padding(.horizontal, 14) }
+                    .liveGlass(.capsule, tint: nil).pressBounce()
+            }
+            .foregroundStyle(.white)
+        }
+        .padding(16)
+        .drawnGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private func enemyNear(_ c: WCity) -> Int { c.neighbors.map { state.owner[$0] }.first { $0 != state.player } ?? 0 }
+}
+
+private struct EndBanner: View {
+    let won: Bool
+    let onExit: () -> Void
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: won ? "crown.fill" : "flag.slash.fill").font(.system(size: 44)).foregroundStyle(won ? .yellow : .red)
+            Text(won ? L("统一大陆！", "The continent is yours!") : L("首都失守，战役结束", "Capital lost. Campaign over")).font(.title2.weight(.bold))
+            Button(action: onExit) { Text(L("回到主菜单", "Main menu")).padding(.horizontal, 22).padding(.vertical, 12) }
+                .liveGlass(.capsule, tint: nil).pressBounce()
+        }
+        .padding(28)
+        .drawnGlass(RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+}

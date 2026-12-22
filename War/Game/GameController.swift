@@ -106,6 +106,8 @@ final class GameSession: ObservableObject {
         self.config = config
         var setup = MatchSetup(seed: config.seed, factions: [config.myFaction, config.enemyFaction])
         setup.maxTime = 60 * 60
+        setup.mode = config.mapMode
+        setup.style = config.style
         match = Match(setup: setup, humanId: 0, difficulties: [1: config.difficulty])
         match.world.keepEvents = true
         if config.autopilot != .off { match.setAutopilot(config.autopilot, for: 0) }
@@ -115,6 +117,8 @@ final class GameSession: ObservableObject {
     func restart() {
         var setup = MatchSetup(seed: UInt64.random(in: 1...UInt64(Int32.max)), factions: [config.myFaction, config.enemyFaction])
         setup.maxTime = 60 * 60
+        setup.mode = config.mapMode
+        setup.style = config.style
         match = Match(setup: setup, humanId: 0, difficulties: [1: config.difficulty])
         match.world.keepEvents = true
         if hud.autopilot != .off { match.setAutopilot(hud.autopilot, for: 0) }
