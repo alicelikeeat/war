@@ -268,12 +268,21 @@ private struct MapCanvas: View {
             if level == 0, let layer = image {
                 let cityPts = atlas.cities.map { sp($0.pos) }
                 for p in layer.labelSpots(atlas: atlas, state: state, center: center, k: k, size: size, cityPts: cityPts,
-                                          measure: { ctx.resolve(Text($0).font(MapCanvas.labelFont($1)).multilineTextAlignment(.center)).measure(in: size) }) {
+                                          measure: { text, fs in
+                    // 多行按行分别量，宽取最宽一行，高按行数叠
+                    let lines = text.split(separator: "\n").map { ctx.resolve(Text(String($0)).font(MapCanvas.labelFont(fs))).measure(in: size) }
+                    return CGSize(width: lines.map(\.width).max() ?? 0, height: lines.reduce(0) { $0 + $1.height })
+                }) {
                     let f = MapCanvas.labelFont(p.size)
-                    var shadow = ctx
-                    shadow.opacity = 0.55
-                    shadow.draw(Text(p.text).font(f).foregroundStyle(.black).multilineTextAlignment(.center), at: CGPoint(x: p.at.x + 1, y: p.at.y + 1.5))
-                    ctx.draw(Text(p.text).font(f).foregroundStyle(.white).multilineTextAlignment(.center), at: p.at)
+                    let lines = p.text.split(separator: "\n").map(String.init)
+                    let lh = p.size * 1.2
+                    for (i, line) in lines.enumerated() {
+                        let at = CGPoint(x: p.at.x, y: p.at.y + (CGFloat(i) - CGFloat(lines.count - 1) / 2) * lh)
+                        var shadow = ctx
+                        shadow.opacity = 0.55
+                        shadow.draw(Text(line).font(f).foregroundStyle(.black), at: CGPoint(x: at.x + 1, y: at.y + 1.5))
+                        ctx.draw(Text(line).font(f).foregroundStyle(.white), at: at)
+                    }
                 }
             }
             // 城市
