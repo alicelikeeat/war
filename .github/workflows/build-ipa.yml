@@ -1,0 +1,100 @@
+name: Build unsigned IPA (辉砂战线)
+
+# 每次推送都出一个 IPA 制品；提交说明带 [release] 或手动触发选 release=true 时才发布 GitHub Release。
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner（arm64 排不上时用 macos-15-intel）"
+        default: macos-15-intel
+      release:
+        description: "发布 GitHub Release"
+        default: "false"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          [ -z "$XC" ] && XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          echo "Using $XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          MAJOR=$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)
+          if [ "$MAJOR" -lt 26 ]; then echo "::error::需要 Xcode 26 才能编译 Liquid Glass"; exit 1; fi
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project War.xcodeproj \
+            -scheme War \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee xcodebuild.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -E "error:" xcodebuild.log | sort -u | head -40 | while read -r l; do echo "::error title=xcodebuild::$l"; done
+          # 只看绿勾不够：必须真的产出 .app
+          test -d build/Build/Products/Release-iphoneos/War.app
+
+      - name: Package IPA
+        run: |
+          PL=build/Build/Products/Release-iphoneos/War.app/Info.plist
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$PL")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$PL")
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "BUILD=$BUILD" >> $GITHUB_ENV
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/War.app Payload/
+          zip -qry War-$VERSION-unsigned.ipa Payload
+          ls -lh War-$VERSION-unsigned.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: War-unsigned-ipa
+          path: War-*-unsigned.ipa
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
+
+      - name: Publish release
+        if: inputs.release == 'true' || contains(github.event.head_commit.message, '[release]')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="War-v${VERSION}-build${BUILD}"
+          NOTES="docs/releases/${VERSION}.md"
+          [ -f "$NOTES" ] || NOTES=/dev/null
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" War-$VERSION-unsigned.ipa --clobber
+          else
+            gh release create "$TAG" War-$VERSION-unsigned.ipa \
+              --title "辉砂战线 ${VERSION} (build ${BUILD})" \
+              --notes-file "$NOTES"
+          fi

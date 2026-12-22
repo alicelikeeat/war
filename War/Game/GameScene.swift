@@ -1,0 +1,503 @@
+import SpriteKit
+import UIKit
+
+/// 战场渲染。模拟在 GameSession 里，这里只读状态画出来。
+final class GameScene: SKScene {
+    let session: GameSession
+    let bank = TextureBank()
+    let cs = TextureBank.cell
+    let cam = SKCameraNode()
+    private let worldNode = SKNode()
+    private var terrain = SKSpriteNode()
+    private var fog = SKSpriteNode()
+    private var oreNodes: [Int: SKSpriteNode] = [:]
+    private var unitNodes: [Int: UnitNode] = [:]
+    private var buildingNodes: [Int: BuildingNode] = [:]
+    private var effects: [EffectNode] = []
+    private var effectPool: [EffectNode] = []
+    private var lastTime: TimeInterval = 0
+    private var fogTimer: Double = 0
+    private var oreTimer: Double = 0
+    private var fogBuffer: [UInt8] = []
+    let ghost = SKSpriteNode()
+    let boxNode = SKShapeNode()
+    let pathNode = SKShapeNode()
+    private var markerNodes: [SKSpriteNode] = []
+    var quality: Quality = GameSettings.shared.quality
+    private var worldID = ObjectIdentifier(NSObject())
+
+    init(session: GameSession, size: CGSize) {
+        self.session = session
+        super.init(size: size)
+        scaleMode = .resizeFill
+        backgroundColor = UIColor(red: 0.06, green: 0.07, blue: 0.09, alpha: 1)
+        anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        addChild(cam)
+        camera = cam
+        addChild(worldNode)
+        buildStatic()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func buildStatic() {
+        worldNode.removeAllChildren()
+        oreNodes.removeAll(); unitNodes.removeAll(); buildingNodes.removeAll(); effects.removeAll(); effectPool.removeAll()
+        let w = session.world
+        worldID = ObjectIdentifier(w)
+        let m = w.map
+        terrain = SKSpriteNode(texture: TextureBank.terrain(m, seed: w.setup.seed))
+        terrain.anchorPoint = .zero
+        terrain.size = CGSize(width: CGFloat(m.width) * cs, height: CGFloat(m.height) * cs)
+        terrain.zPosition = 0
+        worldNode.addChild(terrain)
+        for i in 0..<(m.width * m.height) where m.oreMax[i] > 0 {
+            let n = SKSpriteNode(texture: bank.ore)
+            n.size = CGSize(width: cs * 0.9, height: cs * 0.9)
+            n.position = CGPoint(x: (CGFloat(i % m.width) + 0.5) * cs, y: (CGFloat(i / m.width) + 0.5) * cs)
+            n.zPosition = 1
+            worldNode.addChild(n)
+            oreNodes[i] = n
+        }
+        fog = SKSpriteNode()
+        fog.anchorPoint = .zero
+        fog.size = terrain.size
+        fog.zPosition = 50
+        worldNode.addChild(fog)
+        fogBuffer = Array(repeating: 0, count: m.width * m.height * 4)
+        ghost.zPosition = 60; ghost.alpha = 0.6; ghost.isHidden = true
+        worldNode.addChild(ghost)
+        boxNode.strokeColor = UIColor(white: 1, alpha: 0.9); boxNode.fillColor = UIColor(white: 1, alpha: 0.08); boxNode.lineWidth = 1.5
+        boxNode.zPosition = 70; boxNode.isHidden = true
+        worldNode.addChild(boxNode)
+        pathNode.strokeColor = UIColor(red: 1, green: 0.88, blue: 0.5, alpha: 0.9); pathNode.lineWidth = 3; pathNode.zPosition = 70
+        pathNode.isHidden = true
+        worldNode.addChild(pathNode)
+        if let hq = w.buildingsOf(session.me).first { cam.position = CGPoint(x: hq.center.x * cs, y: hq.center.y * cs) }
+        cam.setScale(1.0)
+        updateFog()
+    }
+
+    override func didMove(to view: SKView) {
+        view.preferredFramesPerSecond = quality.fps
+        view.ignoresSiblingOrder = true
+        view.shouldCullNonVisibleNodes = true
+    }
+
+    func apply(quality q: Quality) {
+        quality = q
+        view?.preferredFramesPerSecond = q.fps
+    }
+
+    // MARK: 坐标
+
+    func worldPoint(_ scenePoint: CGPoint) -> Vec2 { Vec2(Double(scenePoint.x / cs), Double(scenePoint.y / cs)) }
+    func scenePoint(_ v: Vec2) -> CGPoint { CGPoint(x: CGFloat(v.x) * cs, y: CGFloat(v.y) * cs) }
+
+    var visibleWorldRect: CGRect {
+        let s = cam.xScale
+        let w = size.width * s / cs, h = size.height * s / cs
+        return CGRect(x: cam.position.x / cs - w / 2, y: cam.position.y / cs - h / 2, width: w, height: h)
+    }
+
+    func clampCamera() {
+        let m = session.world.map
+        let W = CGFloat(m.width) * cs, H = CGFloat(m.height) * cs
+        let s = cam.xScale
+        let hw = size.width * s / 2, hh = size.height * s / 2
+        let x = hw * 2 >= W ? W / 2 : min(max(cam.position.x, hw - cs * 2), W - hw + cs * 2)
+        let y = hh * 2 >= H ? H / 2 : min(max(cam.position.y, hh - cs * 2), H - hh + cs * 2)
+        cam.position = CGPoint(x: x, y: y)
+    }
+
+    func jump(to v: Vec2) { cam.position = scenePoint(v); clampCamera() }
+
+    // MARK: 每帧
+
+    override func update(_ currentTime: TimeInterval) {
+        let dt = lastTime == 0 ? 1.0 / 60 : min(0.1, currentTime - lastTime)
+        lastTime = currentTime
+        if session.resetRequested { session.resetRequested = false; buildStatic() }
+        if ObjectIdentifier(session.world) != worldID { buildStatic() }
+        if let j = session.jumpRequest { session.jumpRequest = nil; jump(to: j) }
+        session.advance(dt)
+        syncUnits()
+        syncBuildings()
+        spawnEffects()
+        tickEffects(dt)
+        tickMarkers()
+        fogTimer += dt; oreTimer += dt
+        if fogTimer >= 0.2 { fogTimer = 0; updateFog() }
+        if oreTimer >= 1.0 { oreTimer = 0; updateOre() }
+        let r = visibleWorldRect
+        let m = session.world.map
+        session.cameraRect = CGRect(x: r.minX / CGFloat(m.width), y: 1 - r.maxY / CGFloat(m.height), width: r.width / CGFloat(m.width), height: r.height / CGFloat(m.height))
+        if session.selectionChanged { session.selectionChanged = false; refreshSelectionMarks() }
+    }
+
+    private func syncUnits() {
+        let w = session.world
+        let me = session.me
+        let a = CGFloat(session.alpha)
+        var seen = Set<Int>()
+        let visible = visibleWorldRect.insetBy(dx: -2, dy: -2)
+        for u in w.units where u.alive {
+            seen.insert(u.id)
+            let node: UnitNode
+            if let n = unitNodes[u.id] { node = n } else {
+                node = UnitNode(texture: bank.unit(u.def, team: u.owner == me ? 0 : 1), bank: bank, unit: u, cs: cs)
+                node.zPosition = u.def.role == .commander ? 12 : 10
+                worldNode.addChild(node)
+                unitNodes[u.id] = node
+                node.setSelected(session.selection.contains(u.id))
+            }
+            let x = u.prevPos.x + (u.pos.x - u.prevPos.x) * Double(a)
+            let y = u.prevPos.y + (u.pos.y - u.prevPos.y) * Double(a)
+            // 视野外的不动它（省 CPU）
+            let onScreen = visible.contains(CGPoint(x: x, y: y))
+            let hidden: Bool
+            if u.owner == me { hidden = false } else { hidden = !w.targetable(u, by: me) }
+            node.isHidden = hidden || !onScreen
+            guard !node.isHidden else { continue }
+            node.position = CGPoint(x: CGFloat(x) * cs, y: CGFloat(y) * cs)
+            node.zRotation = CGFloat(u.facing) - .pi / 2
+            var alpha: CGFloat = 1
+            if u.owner == me && ((u.def.stealth && w.time > u.revealedUntil && w.time - u.lastFireTime > 1.5) || (u.def.burrows && w.burrowed(u))) { alpha = 0.45 }
+            if node.alpha != alpha { node.alpha = alpha }
+            node.updateHealth(u.hp / u.maxHp)
+            node.setDeployed(u.deployed)
+        }
+        if seen.count != unitNodes.count {
+            for (id, n) in unitNodes where !seen.contains(id) { n.removeFromParent(); unitNodes.removeValue(forKey: id) }
+        }
+    }
+
+    private func syncBuildings() {
+        let w = session.world
+        let me = session.me
+        var seen = Set<Int>()
+        for b in w.buildings where b.alive {
+            seen.insert(b.id)
+            let node: BuildingNode
+            if let n = buildingNodes[b.id] { node = n } else {
+                node = BuildingNode(texture: bank.building(b.def, team: b.owner == me ? 0 : 1), bank: bank, size: CGFloat(b.def.size) * cs)
+                node.position = scenePoint(b.center)
+                node.zPosition = 5
+                worldNode.addChild(node)
+                buildingNodes[b.id] = node
+                node.setScale(0.6)
+                node.run(.scale(to: 1, duration: 0.35))
+            }
+            node.isHidden = b.owner != me && w.player(me).knownBuildings[b.id] == nil && !w.buildingVisible(b, to: me)
+            node.updateHealth(b.hp / b.maxHp)
+            node.setSelected(session.selectedBuilding == b.id)
+        }
+        if seen.count != buildingNodes.count {
+            for (id, n) in buildingNodes where !seen.contains(id) { n.removeFromParent(); buildingNodes.removeValue(forKey: id) }
+        }
+    }
+
+    private func refreshSelectionMarks() {
+        let sel = Set(session.selection)
+        for (id, n) in unitNodes { n.setSelected(sel.contains(id)) }
+    }
+
+    private func updateOre() {
+        let m = session.world.map
+        for (i, n) in oreNodes {
+            let f = m.ore[i] / max(1, m.oreMax[i])
+            let a = CGFloat(f < 0.03 ? 0 : 0.35 + 0.65 * f)
+            if abs(n.alpha - a) > 0.05 { n.alpha = a }
+        }
+    }
+
+    /// 迷雾：64×64 小图，线性拉伸，每秒 5 次
+    private func updateFog() {
+        let w = session.world
+        let m = w.map
+        let vis = w.player(session.me).visibility
+        let W = m.width, H = m.height
+        let reveal = w.time < w.player(session.me).revealUntil
+        for y in 0..<H {
+            let row = (H - 1 - y) * W
+            for x in 0..<W {
+                let v = vis[y * W + x]
+                let a: UInt8 = reveal ? 0 : (v == 2 ? 0 : (v == 1 ? 120 : 235))
+                let o = (row + x) * 4
+                fogBuffer[o] = 4; fogBuffer[o + 1] = 6; fogBuffer[o + 2] = 12; fogBuffer[o + 3] = a
+            }
+        }
+        // 预乘 alpha
+        for i in stride(from: 0, to: fogBuffer.count, by: 4) {
+            let a = Int(fogBuffer[i + 3])
+            fogBuffer[i] = UInt8(Int(fogBuffer[i]) * a / 255); fogBuffer[i + 1] = UInt8(Int(fogBuffer[i + 1]) * a / 255); fogBuffer[i + 2] = UInt8(Int(fogBuffer[i + 2]) * a / 255)
+        }
+        let cfData = Data(fogBuffer) as CFData
+        guard let provider = CGDataProvider(data: cfData),
+              let img = CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return }
+        let t = SKTexture(cgImage: img)
+        t.filteringMode = .linear
+        fog.texture = t
+    }
+
+    // MARK: 特效（对象池）
+
+    private func effectNode() -> EffectNode {
+        if let n = effectPool.popLast() { return n }
+        let n = EffectNode()
+        worldNode.addChild(n)
+        return n
+    }
+
+    private func spawnEffects() {
+        let evs = session.pendingEffects
+        guard !evs.isEmpty else { return }
+        session.pendingEffects.removeAll(keepingCapacity: true)
+        let vis = visibleWorldRect.insetBy(dx: -3, dy: -3)
+        let me = session.me
+        for e in evs {
+            guard effects.count < quality.maxEffects else { break }
+            switch e.kind {
+            case let .shot(from, to, faction, splash, role):
+                guard vis.contains(CGPoint(x: from.x, y: from.y)) || vis.contains(CGPoint(x: to.x, y: to.y)) else { continue }
+                guard session.world.isVisible(from, to: me) || session.world.isVisible(to, to: me) else { continue }
+                if quality == .saver && role == .infantry && splash == 0 { continue }
+                let n = effectNode()
+                n.configureTracer(from: scenePoint(from), to: scenePoint(to), color: bank.color(faction), texture: bank.pixel)
+                effects.append(n)
+                if splash > 0 {
+                    let x = effectNode()
+                    x.configureBurst(at: scenePoint(to), radius: CGFloat(splash) * cs * 1.4, color: faction == .neon ? UIColor(red: 1, green: 0.5, blue: 0.85, alpha: 1) : UIColor(red: 1, green: 0.75, blue: 0.4, alpha: 1), texture: bank.glow, life: 0.35)
+                    effects.append(x)
+                }
+            case let .death(pos, building, size, _):
+                guard vis.contains(CGPoint(x: pos.x, y: pos.y)) else { continue }
+                let n = effectNode()
+                n.configureBurst(at: scenePoint(pos), radius: CGFloat(building ? size * 1.1 : size * 3) * cs, color: UIColor(red: 1, green: 0.6, blue: 0.25, alpha: 1), texture: bank.glow, life: building ? 0.9 : 0.5)
+                effects.append(n)
+            case let .skill(_, pos, radius, _, ult):
+                let n = effectNode()
+                n.configureRing(at: scenePoint(pos), radius: CGFloat(max(radius, ult ? 8 : 3)) * cs, color: ult ? UIColor(red: 1, green: 0.85, blue: 0.4, alpha: 1) : UIColor(white: 1, alpha: 1), texture: bank.ring, life: ult ? 1.0 : 0.6)
+                effects.append(n)
+            default: break
+            }
+        }
+    }
+
+    private func tickEffects(_ dt: Double) {
+        guard !effects.isEmpty else { return }
+        var i = 0
+        while i < effects.count {
+            let e = effects[i]
+            if e.tick(dt) { i += 1 } else {
+                e.isHidden = true
+                effectPool.append(e)
+                effects.swapAt(i, effects.count - 1)
+                effects.removeLast()
+            }
+        }
+    }
+
+    private func tickMarkers() {
+        let now = Date()
+        while markerNodes.count < session.markers.count {
+            let n = SKSpriteNode(texture: bank.ring)
+            n.zPosition = 65
+            worldNode.addChild(n)
+            markerNodes.append(n)
+        }
+        session.markers.removeAll { now.timeIntervalSince($0.2) > 0.6 }
+        for (i, n) in markerNodes.enumerated() {
+            if i < session.markers.count {
+                let (p, attack, t) = session.markers[i]
+                let k = CGFloat(now.timeIntervalSince(t) / 0.6)
+                n.isHidden = false
+                n.position = scenePoint(p)
+                n.size = CGSize(width: cs * (1.6 - k), height: cs * (1.6 - k))
+                n.color = attack ? .systemRed : .systemGreen
+                n.colorBlendFactor = 1
+                n.alpha = 1 - k
+            } else { n.isHidden = true }
+        }
+    }
+
+    // MARK: 放建筑的虚影
+
+    func updateGhost(at v: Vec2?) {
+        let p = session.world.player(session.me)
+        guard let v = v, session.placing, let j = p.buildJob else { ghost.isHidden = true; return }
+        let d = GameData.building(p.faction, j.kind)
+        let origin = ghostOrigin(v, size: d.size)
+        ghost.texture = bank.building(d, team: 0)
+        ghost.size = CGSize(width: CGFloat(d.size) * cs, height: CGFloat(d.size) * cs)
+        ghost.position = CGPoint(x: (CGFloat(origin.x) + CGFloat(d.size) / 2) * cs, y: (CGFloat(origin.y) + CGFloat(d.size) / 2) * cs)
+        let ok = session.world.validPlacement(session.me, j.kind, origin)
+        ghost.color = ok ? .systemGreen : .systemRed
+        ghost.colorBlendFactor = 0.5
+        ghost.isHidden = false
+    }
+
+    func ghostOrigin(_ v: Vec2, size: Int) -> Cell {
+        Cell(Int((v.x - Double(size) / 2).rounded()), Int((v.y - Double(size) / 2).rounded()))
+    }
+}
+
+// MARK: 节点
+
+final class UnitNode: SKSpriteNode {
+    private let hpBar = SKSpriteNode()
+    private let hpBack = SKSpriteNode()
+    private let ring = SKSpriteNode()
+    private var lastHp: Double = 1
+    private var selected = false
+    private var deployedShown = false
+
+    init(texture: SKTexture, bank: TextureBank, unit: Unit, cs: CGFloat) {
+        let r = CGFloat(unit.def.radius) * cs
+        super.init(texture: texture, color: .clear, size: CGSize(width: r * 2 + 6, height: r * 2 + 6))
+        ring.texture = bank.ring
+        ring.size = CGSize(width: r * 2 + 12, height: r * 2 + 12)
+        ring.color = .systemGreen; ring.colorBlendFactor = 1
+        ring.isHidden = true; ring.zPosition = -1
+        addChild(ring)
+        hpBack.texture = bank.pixel; hpBack.color = .black; hpBack.colorBlendFactor = 1; hpBack.alpha = 0.6
+        hpBack.size = CGSize(width: r * 2, height: 3)
+        hpBar.texture = bank.pixel; hpBar.colorBlendFactor = 1; hpBar.anchorPoint = CGPoint(x: 0, y: 0.5)
+        hpBar.size = CGSize(width: r * 2, height: 3)
+        hpBack.zPosition = 2; hpBar.zPosition = 3
+        hpBack.isHidden = true; hpBar.isHidden = true
+        addChild(hpBack); addChild(hpBar)
+        self.r = r
+    }
+    private var r: CGFloat = 8
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var zRotation: CGFloat {
+        didSet {
+            // 血条不跟着转
+            let p = CGPoint(x: 0, y: r + 5)
+            let c = cos(-zRotation), s = sin(-zRotation)
+            hpBack.position = CGPoint(x: p.x * c - p.y * s, y: p.x * s + p.y * c)
+            hpBack.zRotation = -zRotation
+            hpBar.zRotation = -zRotation
+            let start = CGPoint(x: -r, y: r + 5)
+            hpBar.position = CGPoint(x: start.x * c - start.y * s, y: start.x * s + start.y * c)
+        }
+    }
+
+    func setSelected(_ s: Bool) {
+        guard s != selected else { return }
+        selected = s
+        ring.isHidden = !s
+        refreshBar()
+    }
+
+    func setDeployed(_ d: Bool) {
+        guard d != deployedShown else { return }
+        deployedShown = d
+        run(.scale(to: d ? 1.25 : 1.0, duration: 0.25))
+    }
+
+    func updateHealth(_ f: Double) {
+        guard abs(f - lastHp) > 0.01 else { return }
+        lastHp = f
+        refreshBar()
+    }
+
+    private func refreshBar() {
+        let show = selected || lastHp < 0.999
+        hpBack.isHidden = !show; hpBar.isHidden = !show
+        guard show else { return }
+        hpBar.xScale = CGFloat(max(0.02, lastHp))
+        hpBar.color = lastHp > 0.6 ? .systemGreen : (lastHp > 0.3 ? .systemYellow : .systemRed)
+    }
+}
+
+final class BuildingNode: SKSpriteNode {
+    private let hpBar = SKSpriteNode()
+    private let ring = SKSpriteNode()
+    private var lastHp: Double = 1
+    private var selected = false
+
+    init(texture: SKTexture, bank: TextureBank, size: CGFloat) {
+        super.init(texture: texture, color: .clear, size: CGSize(width: size, height: size))
+        hpBar.texture = bank.pixel; hpBar.colorBlendFactor = 1; hpBar.anchorPoint = CGPoint(x: 0, y: 0.5)
+        hpBar.size = CGSize(width: size - 6, height: 3)
+        hpBar.position = CGPoint(x: -size / 2 + 3, y: size / 2 + 3)
+        hpBar.isHidden = true; hpBar.zPosition = 2
+        addChild(hpBar)
+        ring.texture = bank.pixel; ring.color = .systemGreen; ring.colorBlendFactor = 1; ring.alpha = 0.25
+        ring.size = CGSize(width: size + 6, height: size + 6); ring.zPosition = -1; ring.isHidden = true
+        addChild(ring)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func updateHealth(_ f: Double) {
+        guard abs(f - lastHp) > 0.005 else { return }
+        lastHp = f
+        hpBar.isHidden = f > 0.999 && !selected
+        hpBar.xScale = CGFloat(max(0.02, f))
+        hpBar.color = f > 0.6 ? .systemGreen : (f > 0.3 ? .systemYellow : .systemRed)
+    }
+
+    func setSelected(_ s: Bool) {
+        guard s != selected else { return }
+        selected = s
+        ring.isHidden = !s
+        hpBar.isHidden = lastHp > 0.999 && !s
+    }
+}
+
+final class EffectNode: SKSpriteNode {
+    private var life: Double = 0
+    private var age: Double = 0
+    private enum Kind { case tracer, burst, ring }
+    private var kind: Kind = .tracer
+    private var maxSize: CGFloat = 0
+
+    func configureTracer(from a: CGPoint, to b: CGPoint, color: UIColor, texture: SKTexture) {
+        kind = .tracer; life = 0.12; age = 0
+        self.texture = texture
+        self.color = color; colorBlendFactor = 1
+        let dx = b.x - a.x, dy = b.y - a.y
+        size = CGSize(width: max(1, hypot(dx, dy)), height: 2)
+        position = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+        zRotation = atan2(dy, dx)
+        zPosition = 30; alpha = 0.95; isHidden = false; blendMode = .add
+    }
+
+    func configureBurst(at p: CGPoint, radius: CGFloat, color: UIColor, texture: SKTexture, life l: Double) {
+        kind = .burst; life = l; age = 0
+        self.texture = texture; self.color = color; colorBlendFactor = 1
+        position = p; zRotation = 0; maxSize = radius * 2
+        size = CGSize(width: maxSize * 0.3, height: maxSize * 0.3)
+        zPosition = 31; alpha = 1; isHidden = false; blendMode = .add
+    }
+
+    func configureRing(at p: CGPoint, radius: CGFloat, color: UIColor, texture: SKTexture, life l: Double) {
+        kind = .ring; life = l; age = 0
+        self.texture = texture; self.color = color; colorBlendFactor = 1
+        position = p; zRotation = 0; maxSize = radius * 2
+        size = CGSize(width: 10, height: 10)
+        zPosition = 32; alpha = 1; isHidden = false; blendMode = .alpha
+    }
+
+    /// 返回 false 表示寿命到了
+    func tick(_ dt: Double) -> Bool {
+        age += dt
+        let k = CGFloat(min(1, age / life))
+        switch kind {
+        case .tracer: alpha = 0.95 * (1 - k)
+        case .burst:
+            let s = maxSize * (0.3 + 0.7 * k)
+            size = CGSize(width: s, height: s); alpha = 1 - k
+        case .ring:
+            let s = maxSize * k
+            size = CGSize(width: s, height: s); alpha = 1 - k * k
+        }
+        return age < life
+    }
+}
