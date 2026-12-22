@@ -238,7 +238,7 @@ private struct MapCanvas: View {
     let level: Int
     let selected: Int?
 
-    static let labelFont = Font.system(size: 14, weight: .heavy, design: .rounded)
+    static func labelFont(_ size: CGFloat) -> Font { .system(size: size, weight: .heavy, design: .rounded) }
 
     static func screen(_ p: WPoint, center: WPoint, k: CGFloat, size: CGSize) -> CGPoint {
         CGPoint(x: size.width / 2 + CGFloat(p.x - center.x) * k, y: size.height / 2 + CGFloat(p.y - center.y) * k)
@@ -267,11 +267,13 @@ private struct MapCanvas: View {
             // 国家名（世界档）：只画在本国领土看得见的那一块上，放不下就不画
             if level == 0, let layer = image {
                 let cityPts = atlas.cities.map { sp($0.pos) }
-                for p in layer.labelSpots(atlas: atlas, state: state, center: center, k: k, size: size, cityPts: cityPts, measure: { ctx.resolve(Text($0).font(MapCanvas.labelFont)).measure(in: size) }) {
+                for p in layer.labelSpots(atlas: atlas, state: state, center: center, k: k, size: size, cityPts: cityPts,
+                                          measure: { ctx.resolve(Text($0).font(MapCanvas.labelFont($1)).multilineTextAlignment(.center)).measure(in: size) }) {
+                    let f = MapCanvas.labelFont(p.size)
                     var shadow = ctx
                     shadow.opacity = 0.55
-                    shadow.draw(Text(p.text).font(MapCanvas.labelFont).foregroundStyle(.black), at: CGPoint(x: p.at.x + 1, y: p.at.y + 1.5))
-                    ctx.draw(Text(p.text).font(MapCanvas.labelFont).foregroundStyle(.white), at: p.at)
+                    shadow.draw(Text(p.text).font(f).foregroundStyle(.black).multilineTextAlignment(.center), at: CGPoint(x: p.at.x + 1, y: p.at.y + 1.5))
+                    ctx.draw(Text(p.text).font(f).foregroundStyle(.white).multilineTextAlignment(.center), at: p.at)
                 }
             }
             // 城市
@@ -482,7 +484,7 @@ struct MapLayer {
     let w: Int
     let h: Int
 
-    struct Spot { let text: String; let at: CGPoint }
+    struct Spot { let text: String; let size: CGFloat; let at: CGPoint }
 
     func ownerAt(_ x: Double, _ y: Double) -> Int {
         let gx = Int(x / WorldAtlas.widthKm * Double(w)), gy = Int(y / WorldAtlas.heightKm * Double(h))
@@ -492,7 +494,7 @@ struct MapLayer {
 
     /// 每个国家找一处：标签整块都压在本国可见领土上、不碰城市点，尽量靠近可见领土的中心。
     func labelSpots(atlas: WorldAtlas, state: CampaignState, center: WPoint, k: CGFloat, size: CGSize,
-                    cityPts: [CGPoint], measure: (String) -> CGSize) -> [Spot] {
+                    cityPts: [CGPoint], measure: (String, CGFloat) -> CGSize) -> [Spot] {
         let kd = Double(k)
         func world(_ p: CGPoint) -> (Double, Double) {
             (center.x + Double(p.x - size.width / 2) / kd, center.y + Double(p.y - size.height / 2) / kd)
@@ -516,25 +518,31 @@ struct MapLayer {
         for co in atlas.countries where state.alive(co.id) {
             guard let pts = cells[co.id], pts.count >= 12 else { continue }
             let name = L(co.zh, co.en)
-            let sz = measure(name)
-            let hw = sz.width / 2 + 4, hh = sz.height / 2 + 2
+            // 先试 14pt 一行；放不下换 11pt，再放不下拆成两行；都放不下就不画
+            var variants: [(String, CGFloat)] = [(name, 14), (name, 11)]
+            if let sp = name.firstIndex(of: " ") { variants.append((name.replacingCharacters(in: sp...sp, with: "\n"), 11)) }
             let cx = pts.reduce(0) { $0 + $1.x } / CGFloat(pts.count), cy = pts.reduce(0) { $0 + $1.y } / CGFloat(pts.count)
-            let order = pts.sorted { hypot($0.x - cx, $0.y - cy) < hypot($1.x - cx, $1.y - cy) }
-            func fits(_ c: CGPoint) -> Bool {
-                guard c.x - hw >= margin, c.x + hw <= size.width - margin, c.y - hh >= top - 10, c.y + hh <= bottom + 10 else { return false }
-                // 标签四周和中线采样，全部都得是本国领土
-                for fx in stride(from: -1.0, through: 1.0, by: 0.25) {
-                    for fy in [-1.0, 0, 1.0] {
-                        if own(CGPoint(x: c.x + hw * CGFloat(fx), y: c.y + hh * CGFloat(fy))) != co.id { return false }
+            let order = pts.sorted { hypot($0.x - cx, $0.y - cy) < hypot($1.x - cx, $1.y - cy) }.prefix(400)
+            for (text, fs) in variants {
+                let sz = measure(text, fs)
+                let hw = sz.width / 2 + 4, hh = sz.height / 2 + 2
+                let pad: CGFloat = fs >= 14 ? 9 : 6
+                func fits(_ c: CGPoint) -> Bool {
+                    guard c.x - hw >= margin, c.x + hw <= size.width - margin, c.y - hh >= top - 10, c.y + hh <= bottom + 10 else { return false }
+                    // 标签四周和中线采样，全部都得是本国领土
+                    for fx in stride(from: -1.0, through: 1.0, by: 0.25) {
+                        for fy in [-1.0, 0, 1.0] {
+                            if own(CGPoint(x: c.x + hw * CGFloat(fx), y: c.y + hh * CGFloat(fy))) != co.id { return false }
+                        }
                     }
+                    // 不压城市点（留出星标和圈的位置）
+                    for q in cityPts where abs(q.x - c.x) < hw + pad && abs(q.y - c.y) < hh + pad { return false }
+                    // 不和已经放好的国名挤在一起
+                    for o in out where abs(o.at.x - c.x) < hw + 40 && abs(o.at.y - c.y) < hh + 10 { return false }
+                    return true
                 }
-                // 不压城市点（留出星标和圈的位置）
-                for q in cityPts where abs(q.x - c.x) < hw + 9 && abs(q.y - c.y) < hh + 9 { return false }
-                // 不和已经放好的国名挤在一起
-                for o in out where abs(o.at.x - c.x) < hw + 40 && abs(o.at.y - c.y) < hh + 10 { return false }
-                return true
+                if let best = order.first(where: fits) { out.append(Spot(text: text, size: fs, at: best)); break }
             }
-            if let best = order.prefix(400).first(where: fits) { out.append(Spot(text: name, at: best)) }
         }
         return out
     }
