@@ -50,7 +50,11 @@ jobs:
       - name: Screenshots
         run: |
           mkdir -p shots
+          # 开机后第一次启动有时还停在桌面：先空启动一次热身，再截主菜单
+          xcrun simctl launch "$UDID" com.alicelikeeat.war; sleep 15
+          xcrun simctl terminate "$UDID" com.alicelikeeat.war; sleep 2
           xcrun simctl launch "$UDID" com.alicelikeeat.war; sleep 25
+          echo "进程还在吗：$(xcrun simctl spawn "$UDID" launchctl list | grep -c com.alicelikeeat.war || true)"
           xcrun simctl io "$UDID" screenshot shots/1-menu-portrait.png
           xcrun simctl terminate "$UDID" com.alicelikeeat.war
           xcrun simctl launch "$UDID" com.alicelikeeat.war -autostart; sleep 50
